@@ -8,12 +8,15 @@ import argparse
 import logging
 import sys
 from pathlib import Path
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
+
+# Add utils directory to path
+sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent / "utils" / "py"))
 
 from .config import ServiceConfig
 from .border_crop import BorderCropProcessor
-from .rabbitmq_client import create_client as create_mq_client
-from .s3_utils import create_client as create_s3_client
+from rabbitmq_client import create_client as create_mq_client
+from s3_client import S3Client
 
 
 def setup_logging(log_level: str = "INFO") -> None:
@@ -29,7 +32,7 @@ def process_video(
     processor: BorderCropProcessor,
     input_path: Path,
     output_dir: Path,
-    s3_client=None,
+    s3_upload_client: Optional[S3Client] = None,
     upload_prefix: str = "processed/",
 ) -> Dict[str, Any]:
     """Process a single video file.
@@ -38,7 +41,7 @@ def process_video(
         processor: BorderCropProcessor instance
         input_path: Input video path
         output_dir: Output directory
-        s3_client: Optional S3 client for uploading
+        s3_upload_client: Optional S3 client for uploading to oriane-crops
         upload_prefix: S3 prefix for uploads
         
     Returns:
@@ -60,10 +63,14 @@ def process_video(
         result["status"] = "success"
         
         # Upload to S3 if configured
-        if s3_client and processed_path.exists():
+        if s3_upload_client and processed_path.exists():
             s3_key = f"{upload_prefix}{processed_path.name}"
-            if s3_client.upload_file(processed_path, s3_key):
-                result["s3_key"] = s3_key
+            s3_upload_client.upload_file(
+                local_path=str(processed_path),
+                bucket="oriane-crops",
+                key=s3_key
+            )
+            result["s3_key"] = s3_key
                 
     except Exception as e:
         logging.error(f"Failed to process {input_path}: {e}")
@@ -90,11 +97,16 @@ def batch_process(
         logging.error("ffmpeg not available")
         sys.exit(1)
     
-    # Initialize S3 if configured
-    s3_client = create_s3_client(
-        bucket_name=config.s3_bucket,
-        region=config.s3_region,
-    )
+    # Initialize S3 client for uploading to oriane-crops
+    s3_upload_client = None
+    if config.s3_bucket or config.s3_region:
+        try:
+            s3_upload_client = S3Client(
+                bucket_name="oriane-crops",
+                region=config.s3_region,
+            )
+        except Exception as e:
+            logging.warning(f"Could not initialize S3 upload client: {e}")
     
     results = []
     for input_path in input_paths:
@@ -102,7 +114,7 @@ def batch_process(
             logging.warning(f"File not found: {input_path}")
             continue
             
-        result = process_video(processor, input_path, output_dir, s3_client)
+        result = process_video(processor, input_path, output_dir, s3_upload_client)
         results.append(result)
         
     # Print summary
@@ -131,10 +143,28 @@ def service_mode(config: ServiceConfig) -> None:
         queue_name=config.rabbitmq_queue,
     )
     
-    s3_client = create_s3_client(
-        bucket_name=config.s3_bucket,
-        region=config.s3_region,
-    )
+    # Initialize S3 clients for download (oriane-contents) and upload (oriane-crops)
+    s3_download_client = None
+    s3_upload_client = None
+    try:
+        s3_download_client = S3Client(
+            bucket_name="oriane-contents",
+            region=config.s3_region,
+        )
+        logging.info("Connected to oriane-contents bucket for downloads")
+    except Exception as e:
+        logging.error(f"Failed to connect to oriane-contents: {e}")
+        sys.exit(1)
+    
+    try:
+        s3_upload_client = S3Client(
+            bucket_name="oriane-crops",
+            region=config.s3_region,
+        )
+        logging.info("Connected to oriane-crops bucket for uploads")
+    except Exception as e:
+        logging.error(f"Failed to connect to oriane-crops: {e}")
+        sys.exit(1)
     
     if not mq_client.connect():
         logging.error("Failed to connect to RabbitMQ")
@@ -152,15 +182,16 @@ def service_mode(config: ServiceConfig) -> None:
         logging.info(f"Processing video {video_id} from {input_s3_key}")
         
         try:
-            # Download from S3
-            if s3_client:
-                local_path = s3_client.download_file(input_s3_key)
-                if not local_path:
-                    logging.error(f"Failed to download {input_s3_key}")
-                    return
-            else:
-                logging.error("S3 client not configured")
-                return
+            # Download from S3 oriane-contents bucket
+            local_path = config.tmp_dir / "downloads" / f"{video_id}_{Path(input_s3_key).name}"
+            local_path.parent.mkdir(parents=True, exist_ok=True)
+            
+            s3_download_client.download_file(
+                bucket="oriane-contents",
+                key=input_s3_key,
+                local_path=str(local_path)
+            )
+            logging.info(f"Downloaded {input_s3_key} to {local_path}")
             
             # Process video
             output_dir = config.tmp_dir / "output"
@@ -170,7 +201,7 @@ def service_mode(config: ServiceConfig) -> None:
                 processor,
                 local_path,
                 output_dir,
-                s3_client,
+                s3_upload_client,
                 upload_prefix=f"processed/{video_id}/",
             )
             

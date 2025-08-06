@@ -5,6 +5,7 @@ with support for both AWS S3 and MinIO.
 """
 
 import logging
+import os
 from pathlib import Path
 from typing import Optional, Dict, Any
 
@@ -17,6 +18,37 @@ except ImportError:
     boto3 = None  # type: ignore
 
 logger = logging.getLogger(__name__)
+
+
+# Custom Exceptions
+class S3UtilsError(Exception):
+    """Base exception for S3 utilities."""
+    pass
+
+
+class S3ConnectionError(S3UtilsError):
+    """Raised when connection to S3 fails."""
+    pass
+
+
+class S3UploadError(S3UtilsError):
+    """Raised when upload to S3 fails."""
+    pass
+
+
+class S3DownloadError(S3UtilsError):
+    """Raised when download from S3 fails."""
+    pass
+
+
+class S3FileNotFoundError(S3UtilsError):
+    """Raised when file is not found in S3."""
+    pass
+
+
+class S3CredentialsError(S3UtilsError):
+    """Raised when AWS credentials are not found or invalid."""
+    pass
 
 
 class S3Client:
@@ -69,45 +101,51 @@ class S3Client:
             self.client.head_bucket(Bucket=bucket_name)
             logger.info(f"Connected to S3 bucket: {bucket_name}")
             
-        except NoCredentialsError:
+        except NoCredentialsError as e:
             logger.error("AWS credentials not found")
             self.client = None
+            raise S3CredentialsError("AWS credentials not found") from e
         except ClientError as e:
             error_code = e.response['Error']['Code']
             if error_code == '404':
                 logger.error(f"Bucket {bucket_name} does not exist")
+                raise S3ConnectionError(f"Bucket {bucket_name} does not exist") from e
             else:
                 logger.error(f"Failed to connect to S3: {e}")
-            self.client = None
+                raise S3ConnectionError(f"Failed to connect to S3: {e}") from e
         except Exception as e:
             logger.error(f"Failed to initialize S3 client: {e}")
             self.client = None
+            raise S3ConnectionError(f"Failed to initialize S3 client: {e}") from e
 
     def upload_file(
         self,
-        file_path: Path,
-        s3_key: Optional[str] = None,
+        local_path: str,
+        bucket: str,
+        key: str,
         metadata: Optional[Dict[str, str]] = None,
-    ) -> bool:
+    ) -> None:
         """Upload a file to S3.
         
         Args:
-            file_path: Local file path
-            s3_key: S3 object key (defaults to file name)
+            local_path: Absolute local file path
+            bucket: S3 bucket name
+            key: S3 object key
             metadata: Optional metadata to attach
             
-        Returns:
-            True if upload successful
+        Raises:
+            S3UploadError: If upload fails
+            FileNotFoundError: If local file doesn't exist
         """
         if not self.client:
-            logger.warning("S3 client not initialized")
-            return False
+            raise S3ConnectionError("S3 client not initialized")
 
+        # Convert to absolute path
+        abs_path = os.path.abspath(local_path)
+        file_path = Path(abs_path)
+        
         if not file_path.exists():
-            logger.error(f"File not found: {file_path}")
-            return False
-
-        s3_key = s3_key or file_path.name
+            raise FileNotFoundError(f"File not found: {abs_path}")
 
         try:
             extra_args = {}
@@ -115,55 +153,73 @@ class S3Client:
                 extra_args['Metadata'] = metadata
 
             self.client.upload_file(
-                str(file_path),
-                self.bucket_name,
-                s3_key,
+                abs_path,
+                bucket,
+                key,
                 ExtraArgs=extra_args if extra_args else None,
             )
             
-            logger.info(f"Uploaded {file_path.name} to s3://{self.bucket_name}/{s3_key}")
-            return True
+            logger.info(f"Uploaded {abs_path} to s3://{bucket}/{key}")
             
+        except ClientError as e:
+            error_msg = f"Failed to upload {abs_path} to s3://{bucket}/{key}: {e}"
+            logger.error(error_msg)
+            raise S3UploadError(error_msg) from e
         except Exception as e:
-            logger.error(f"Failed to upload {file_path.name}: {e}")
-            return False
+            error_msg = f"Unexpected error uploading {abs_path}: {e}"
+            logger.error(error_msg)
+            raise S3UploadError(error_msg) from e
 
     def download_file(
         self,
-        s3_key: str,
-        local_path: Optional[Path] = None,
-    ) -> Optional[Path]:
+        bucket: str,
+        key: str,
+        local_path: str,
+    ) -> None:
         """Download a file from S3.
         
         Args:
-            s3_key: S3 object key
-            local_path: Local path to save file (defaults to temp)
+            bucket: S3 bucket name
+            key: S3 object key
+            local_path: Absolute local path to save file
             
-        Returns:
-            Path to downloaded file or None if failed
+        Raises:
+            S3DownloadError: If download fails
+            S3FileNotFoundError: If file doesn't exist in S3
         """
         if not self.client:
-            logger.warning("S3 client not initialized")
-            return None
+            raise S3ConnectionError("S3 client not initialized")
 
-        if not local_path:
-            local_path = Path("/tmp") / s3_key.split('/')[-1]
-
+        # Convert to absolute path
+        abs_path = os.path.abspath(local_path)
+        path_obj = Path(abs_path)
+        
         try:
-            local_path.parent.mkdir(parents=True, exist_ok=True)
+            # Create parent directories if they don't exist
+            path_obj.parent.mkdir(parents=True, exist_ok=True)
             
             self.client.download_file(
-                self.bucket_name,
-                s3_key,
-                str(local_path),
+                bucket,
+                key,
+                abs_path,
             )
             
-            logger.info(f"Downloaded s3://{self.bucket_name}/{s3_key} to {local_path}")
-            return local_path
+            logger.info(f"Downloaded s3://{bucket}/{key} to {abs_path}")
             
+        except ClientError as e:
+            error_code = e.response.get('Error', {}).get('Code', '')
+            if error_code == '404':
+                error_msg = f"File not found in S3: s3://{bucket}/{key}"
+                logger.error(error_msg)
+                raise S3FileNotFoundError(error_msg) from e
+            else:
+                error_msg = f"Failed to download s3://{bucket}/{key} to {abs_path}: {e}"
+                logger.error(error_msg)
+                raise S3DownloadError(error_msg) from e
         except Exception as e:
-            logger.error(f"Failed to download {s3_key}: {e}")
-            return None
+            error_msg = f"Unexpected error downloading s3://{bucket}/{key}: {e}"
+            logger.error(error_msg)
+            raise S3DownloadError(error_msg) from e
 
     def file_exists(self, s3_key: str) -> bool:
         """Check if a file exists in S3.
@@ -248,35 +304,39 @@ class MockS3Client:
 
     def upload_file(
         self,
-        file_path: Path,
-        s3_key: Optional[str] = None,
+        local_path: str,
+        bucket: str,
+        key: str,
         metadata: Optional[Dict[str, str]] = None,
-    ) -> bool:
+    ) -> None:
         """Mock upload."""
-        if not file_path.exists():
-            return False
+        # Convert to absolute path
+        abs_path = os.path.abspath(local_path)
+        file_path = Path(abs_path)
         
-        s3_key = s3_key or file_path.name
-        self.files[s3_key] = file_path.read_bytes()
-        logger.debug(f"Mock uploaded {file_path.name} to {s3_key}")
-        return True
+        if not file_path.exists():
+            raise FileNotFoundError(f"File not found: {abs_path}")
+        
+        self.files[key] = file_path.read_bytes()
+        logger.debug(f"Mock uploaded {abs_path} to s3://{bucket}/{key}")
 
     def download_file(
         self,
-        s3_key: str,
-        local_path: Optional[Path] = None,
-    ) -> Optional[Path]:
+        bucket: str,
+        key: str,
+        local_path: str,
+    ) -> None:
         """Mock download."""
-        if s3_key not in self.files:
-            return None
+        if key not in self.files:
+            raise S3FileNotFoundError(f"File not found in mock S3: {key}")
         
-        if not local_path:
-            local_path = Path("/tmp") / s3_key.split('/')[-1]
+        # Convert to absolute path
+        abs_path = os.path.abspath(local_path)
+        path_obj = Path(abs_path)
         
-        local_path.parent.mkdir(parents=True, exist_ok=True)
-        local_path.write_bytes(self.files[s3_key])
-        logger.debug(f"Mock downloaded {s3_key} to {local_path}")
-        return local_path
+        path_obj.parent.mkdir(parents=True, exist_ok=True)
+        path_obj.write_bytes(self.files[key])
+        logger.debug(f"Mock downloaded s3://{bucket}/{key} to {abs_path}")
 
     def file_exists(self, s3_key: str) -> bool:
         """Mock file exists check."""
