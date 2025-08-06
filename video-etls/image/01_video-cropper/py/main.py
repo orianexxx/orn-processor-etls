@@ -1,210 +1,260 @@
-"""
-Border crop processor for the OrianeExtractionSDK
+"""main.py – video cropper service entry point
 
-This processor handles GPU-accelerated border cropping of videos.
+Main entry point for the video cropper ETL service.
+Can run in batch mode (process local files) or service mode (consume from queue).
 """
 
-import subprocess
+import argparse
+import logging
+import sys
 from pathlib import Path
-from typing import Optional, Tuple
-from shutil import which
+from typing import List, Dict, Any
 
-from ..config import SDKConfig
-from ..exceptions import VideoProcessingError
-from ..utils import get_logger, profile_operation
-
-logger = get_logger(__name__)
+from .config import ServiceConfig
+from .border_crop import BorderCropProcessor
+from .rabbitmq_client import create_client as create_mq_client
+from .s3_utils import create_client as create_s3_client
 
 
-class BorderCropProcessor:
-    """Processor for GPU-accelerated border cropping"""
+def setup_logging(log_level: str = "INFO") -> None:
+    """Configure logging for the service."""
+    logging.basicConfig(
+        level=getattr(logging, log_level.upper()),
+        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
+
+
+def process_video(
+    processor: BorderCropProcessor,
+    input_path: Path,
+    output_dir: Path,
+    s3_client=None,
+    upload_prefix: str = "processed/",
+) -> Dict[str, Any]:
+    """Process a single video file.
     
-    def __init__(self, config: SDKConfig):
-        self.config = config
-    
-    @profile_operation
-    def crop_video(self, src: Path, dst: Optional[Path] = None) -> Path:
-        """
-        Detect crop rectangle and re-encode one video
+    Args:
+        processor: BorderCropProcessor instance
+        input_path: Input video path
+        output_dir: Output directory
+        s3_client: Optional S3 client for uploading
+        upload_prefix: S3 prefix for uploads
         
-        Args:
-            src: Source video path
-            dst: Destination path (defaults to tmp_dir/video_name)
+    Returns:
+        Processing result dictionary
+    """
+    result = {
+        "input": str(input_path),
+        "status": "failed",
+        "output": None,
+        "s3_key": None,
+        "error": None,
+    }
+    
+    try:
+        # Process video
+        output_path = output_dir / input_path.name
+        processed_path = processor.crop_video(input_path, output_path)
+        result["output"] = str(processed_path)
+        result["status"] = "success"
+        
+        # Upload to S3 if configured
+        if s3_client and processed_path.exists():
+            s3_key = f"{upload_prefix}{processed_path.name}"
+            if s3_client.upload_file(processed_path, s3_key):
+                result["s3_key"] = s3_key
+                
+    except Exception as e:
+        logging.error(f"Failed to process {input_path}: {e}")
+        result["error"] = str(e)
+    
+    return result
+
+
+def batch_process(
+    config: ServiceConfig,
+    input_paths: List[Path],
+    output_dir: Path,
+) -> None:
+    """Process videos in batch mode.
+    
+    Args:
+        config: Service configuration
+        input_paths: List of input video paths
+        output_dir: Output directory
+    """
+    processor = BorderCropProcessor(config)
+    
+    if not processor.is_available():
+        logging.error("ffmpeg not available")
+        sys.exit(1)
+    
+    # Initialize S3 if configured
+    s3_client = create_s3_client(
+        bucket_name=config.s3_bucket,
+        region=config.s3_region,
+    )
+    
+    results = []
+    for input_path in input_paths:
+        if not input_path.exists():
+            logging.warning(f"File not found: {input_path}")
+            continue
             
-        Returns:
-            Path to the processed video
-        """
-        dst = self._get_dst_path(src) if dst is None else dst
+        result = process_video(processor, input_path, output_dir, s3_client)
+        results.append(result)
         
-        if dst.exists():
-            logger.debug(f"[crop] Skip existing {dst.name}")
-            return dst
-        
-        logger.info(f"[crop] Processing {src.name}")
-        
-        # Detect borders
-        rect = self._detect_crop_ffmpeg(src)
-        
-        # Apply crop or copy original
-        if rect:
-            logger.debug(f"[crop] {src.name} detected borders ✂️ applying crop {rect}")
-            try:
-                self._run_ffmpeg_crop(src, dst, rect)
-            except Exception as e:
-                logger.exception(f"❌ [crop] ffmpeg failed – falling back to copy: {e}")
-                self._copy_file(src, dst)
-        else:
-            logger.warning(f"⚠️ [crop] {src.name} no borders detected 📋 copying original")
-            self._copy_file(src, dst)
-        
-        return dst
+    # Print summary
+    success = sum(1 for r in results if r["status"] == "success")
+    logging.info(f"Processed {success}/{len(results)} videos successfully")
+
+
+def service_mode(config: ServiceConfig) -> None:
+    """Run in service mode, consuming messages from queue.
     
-    def _get_dst_path(self, src: Path) -> Path:
-        """Get destination path in tmp directory"""
-        self.config.tmp_dir.mkdir(parents=True, exist_ok=True)
-        return self.config.tmp_dir / src.name
+    Args:
+        config: Service configuration
+    """
+    processor = BorderCropProcessor(config)
     
-    def _copy_file(self, src: Path, dst: Path) -> None:
-        """Copy file from source to destination"""
-        dst.write_bytes(src.read_bytes())
+    if not processor.is_available():
+        logging.error("ffmpeg not available")
+        sys.exit(1)
     
-    def _detect_crop_ffmpeg(self, video_path: Path) -> Optional[Tuple[int, int, int, int]]:
-        """
-        Detect crop rectangle using ffmpeg cropdetect filter
+    # Initialize clients
+    mq_client = create_mq_client(
+        host=config.rabbitmq_host,
+        port=config.rabbitmq_port,
+        username=config.rabbitmq_username,
+        password=config.rabbitmq_password,
+        queue_name=config.rabbitmq_queue,
+    )
+    
+    s3_client = create_s3_client(
+        bucket_name=config.s3_bucket,
+        region=config.s3_region,
+    )
+    
+    if not mq_client.connect():
+        logging.error("Failed to connect to RabbitMQ")
+        sys.exit(1)
+    
+    def process_message(message: Dict[str, Any]) -> None:
+        """Process a single message from the queue."""
+        video_id = message.get("video_id", "unknown")
+        input_s3_key = message.get("input_s3_key")
         
-        Returns:
-            Tuple of (x, y, width, height) or None if no crop detected
-        """
-        ffmpeg = which("ffmpeg")
-        if not ffmpeg:
-            raise VideoProcessingError("ffmpeg not found in PATH")
+        if not input_s3_key:
+            logging.error(f"No input_s3_key in message for {video_id}")
+            return
         
-        # Build cropdetect command
-        cmd = [
-            ffmpeg,
-            "-hide_banner",
-            "-loglevel", "info",
-            "-i", str(video_path),
-            "-t", str(self.config.crop_clip_secs),  # Analyze first N seconds
-            "-vf", f"cropdetect={self.config.crop_detect_args}",
-            "-f", "null",
-            "-"
-        ]
-        
-        if self.config.crop_hwaccel:
-            cmd.insert(3, "-hwaccel")
-            cmd.insert(4, self.config.crop_hwaccel)
+        logging.info(f"Processing video {video_id} from {input_s3_key}")
         
         try:
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=60
+            # Download from S3
+            if s3_client:
+                local_path = s3_client.download_file(input_s3_key)
+                if not local_path:
+                    logging.error(f"Failed to download {input_s3_key}")
+                    return
+            else:
+                logging.error("S3 client not configured")
+                return
+            
+            # Process video
+            output_dir = config.tmp_dir / "output"
+            output_dir.mkdir(parents=True, exist_ok=True)
+            
+            result = process_video(
+                processor,
+                local_path,
+                output_dir,
+                s3_client,
+                upload_prefix=f"processed/{video_id}/",
             )
             
-            # Parse cropdetect output
-            crop_values = []
-            for line in result.stderr.split('\n'):
-                if 'crop=' in line:
-                    # Extract crop parameters from line like: crop=1920:1080:0:0
-                    crop_part = line.split('crop=')[1].split()[0]
-                    crop_values.append(crop_part)
+            # Send result to next queue if configured
+            if result["status"] == "success" and result["s3_key"]:
+                next_message = {
+                    "video_id": video_id,
+                    "cropped_s3_key": result["s3_key"],
+                    "original_s3_key": input_s3_key,
+                }
+                # Could send to next queue here
+                logging.info(f"Successfully processed {video_id}")
             
-            if not crop_values:
-                return None
-            
-            # Use the most common crop value
-            from collections import Counter
-            most_common = Counter(crop_values).most_common(1)[0][0]
-            
-            # Parse crop string: w:h:x:y
-            parts = most_common.split(':')
-            if len(parts) == 4:
-                w, h, x, y = map(int, parts)
+            # Cleanup local files
+            if local_path.exists():
+                local_path.unlink()
+            output_path = Path(result["output"]) if result["output"] else None
+            if output_path and output_path.exists():
+                output_path.unlink()
                 
-                # Validate crop dimensions
-                if w <= 0 or h <= 0:
-                    logger.warning(f"[crop] Invalid crop dimensions for {video_path.name}: w={w}, h={h}")
-                    return None
-                
-                # Apply safe margin but ensure dimensions remain valid
-                margin = self.config.crop_safe_margin
-                x = max(0, x - margin)
-                y = max(0, y - margin)
-                w = w + 2 * margin
-                h = h + 2 * margin
-                
-                # Final validation
-                if w <= 0 or h <= 0:
-                    logger.warning(f"[crop] Invalid crop dimensions after margin for {video_path.name}: w={w}, h={h}")
-                    return None
-                
-                return (x, y, w, h)
-            
-        except subprocess.TimeoutExpired:
-            logger.warning(f"[crop] Cropdetect timeout for {video_path.name}")
         except Exception as e:
-            logger.warning(f"[crop] Cropdetect failed for {video_path.name}: {e}")
-        
-        return None
+            logging.error(f"Failed to process message for {video_id}: {e}")
     
-    def _run_ffmpeg_crop(
-        self, 
-        src: Path, 
-        dst: Path, 
-        rect: Tuple[int, int, int, int]
-    ) -> None:
-        """
-        Run ffmpeg crop operation
-        
-        Args:
-            src: Source video path
-            dst: Destination video path
-            rect: Crop rectangle (x, y, width, height)
-        """
-        ffmpeg = which("ffmpeg")
-        if not ffmpeg:
-            raise VideoProcessingError("ffmpeg not found in PATH")
-        
-        x, y, w, h = rect
-        
-        # Build ffmpeg command
-        cmd = [
-            ffmpeg,
-            "-hide_banner",
-            "-loglevel", "error",
-            "-i", str(src),
-            "-vf", f"crop={w}:{h}:{x}:{y}",
-            "-c:v", self.config.crop_encoder,
-            "-preset", self.config.crop_preset,
-            "-tune", self.config.crop_tune,
-            "-crf", str(self.config.crop_cq),
-            "-c:a", "copy",  # Copy audio without re-encoding
-            "-y",  # Overwrite output
-            str(dst)
-        ]
-        
-        if self.config.crop_hwaccel:
-            cmd.insert(3, "-hwaccel")
-            cmd.insert(4, self.config.crop_hwaccel)
-        
-        try:
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=300  # 5 minute timeout
-            )
-            
-            if result.returncode != 0:
-                raise VideoProcessingError(f"ffmpeg crop failed: {result.stderr}")
-                
-        except subprocess.TimeoutExpired:
-            raise VideoProcessingError(f"ffmpeg crop timeout for {src.name}")
-        except Exception as e:
-            raise VideoProcessingError(f"ffmpeg crop error: {e}")
+    try:
+        logging.info("Starting service mode - waiting for messages...")
+        mq_client.consume_messages(process_message)
+    except KeyboardInterrupt:
+        logging.info("Shutting down service...")
+    finally:
+        mq_client.close()
+
+
+def main() -> None:
+    """Main entry point."""
+    parser = argparse.ArgumentParser(description="Video Cropper ETL Service")
+    parser.add_argument(
+        "--mode",
+        choices=["batch", "service"],
+        default="batch",
+        help="Operation mode",
+    )
+    parser.add_argument(
+        "--input",
+        nargs="+",
+        type=Path,
+        help="Input video files (batch mode)",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=Path("./output"),
+        help="Output directory (batch mode)",
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        help="Path to .env configuration file",
+    )
+    parser.add_argument(
+        "--log-level",
+        default="INFO",
+        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
+        help="Logging level",
+    )
     
-    def is_available(self) -> bool:
-        """Check if ffmpeg is available"""
-        return which("ffmpeg") is not None
+    args = parser.parse_args()
+    
+    # Load configuration
+    config = ServiceConfig.from_env(args.config)
+    config.validate()
+    
+    # Setup logging
+    setup_logging(args.log_level)
+    
+    if args.mode == "batch":
+        if not args.input:
+            logging.error("No input files specified for batch mode")
+            sys.exit(1)
+        
+        args.output.mkdir(parents=True, exist_ok=True)
+        batch_process(config, args.input, args.output)
+    else:
+        service_mode(config)
+
+
+if __name__ == "__main__":
+    main()
