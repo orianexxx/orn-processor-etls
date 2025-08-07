@@ -1,0 +1,59 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: video-processing
+
+resources:
+- namespace.yaml
+- job.yaml
+- configmap.yaml
+- secret.yaml
+- hpa.yaml
+- pdb.yaml
+- service.yaml
+- networkpolicy.yaml
+
+commonLabels:
+  app: video-cropper
+  component: etl
+  tier: processing
+  managed-by: kustomize
+
+configMapGenerator:
+- name: video-cropper-config-generated
+  behavior: merge
+  literals:
+  - IMAGE_TAG="latest"
+  - DEPLOY_TIMESTAMP="$(date +'%s')"
+
+secretGenerator:
+- name: video-cropper-secrets-generated
+  type: Opaque
+  behavior: merge
+  env: .env.secrets
+
+# Patch the image for the job
+images:
+- name: your-registry/video-cropper
+  newName: your-registry/video-cropper
+  newTag: latest # This will be updated by CI/CD pipeline
+
+# Patch resource requests and limits per environment
+patchesStrategicMerge:
+- |- 
+  # Example patch for staging environment
+  apiVersion: batch/v1
+  kind: Job
+  metadata:
+    name: video-cropper-job
+  spec:
+    template:
+      spec:
+        containers:
+        - name: video-cropper
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+            limits:
+              memory: "1Gi"
+              cpu: "1000m"

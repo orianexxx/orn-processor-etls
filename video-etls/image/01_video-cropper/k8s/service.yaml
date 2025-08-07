@@ -1,0 +1,49 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: video-cropper-metrics
+  namespace: video-processing
+  labels:
+    app: video-cropper
+    component: etl
+    tier: processing
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "8080"
+    prometheus.io/path: "/metrics"
+spec:
+  type: ClusterIP
+  selector:
+    app: video-cropper
+    component: etl
+  ports:
+  - name: metrics
+    port: 8080
+    targetPort: 8080
+    protocol: TCP
+  - name: health
+    port: 8081
+    targetPort: 8080
+    protocol: TCP
+---
+# Headless service for pod discovery
+apiVersion: v1
+kind: Service
+metadata:
+  name: video-cropper-headless
+  namespace: video-processing
+  labels:
+    app: video-cropper
+    component: etl
+    tier: processing
+spec:
+  type: ClusterIP
+  clusterIP: None  # Headless service
+  selector:
+    app: video-cropper
+    component: etl
+  ports:
+  - name: metrics
+    port: 8080
+    targetPort: 8080
+    protocol: TCP

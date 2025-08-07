@@ -1,0 +1,96 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: video-cropper-config
+  namespace: video-processing
+  labels:
+    app: video-cropper
+    component: etl
+    tier: processing
+data:
+  # Application Configuration
+  APP_NAME: "video-cropper"
+  APP_ENV: "production"
+  LOG_LEVEL: "INFO"
+  LOG_FORMAT: "json"
+  
+  # Processing Configuration
+  BATCH_SIZE: "10"
+  MAX_RETRIES: "3"
+  RETRY_DELAY: "5"
+  PROCESSING_TIMEOUT: "300"
+  CONCURRENT_WORKERS: "4"
+  
+  # Queue Configuration
+  QUEUE_TYPE: "rabbitmq"
+  QUEUE_NAME: "video-processing-queue"
+  QUEUE_PREFETCH_COUNT: "2"
+  QUEUE_HEARTBEAT: "600"
+  QUEUE_CONNECTION_TIMEOUT: "30"
+  DEAD_LETTER_QUEUE: "video-processing-dlq"
+  
+  # Storage Configuration
+  STORAGE_TYPE: "s3"
+  INPUT_BUCKET: "video-input"
+  OUTPUT_BUCKET: "video-output"
+  TEMP_BUCKET: "video-temp"
+  S3_REGION: "us-east-1"
+  S3_MULTIPART_THRESHOLD: "104857600"  # 100MB
+  S3_MAX_CONCURRENCY: "10"
+  S3_MULTIPART_CHUNKSIZE: "10485760"   # 10MB
+  
+  # Video Processing Configuration
+  VIDEO_OUTPUT_FORMAT: "mp4"
+  VIDEO_CODEC: "h264"
+  VIDEO_BITRATE: "5000k"
+  VIDEO_FPS: "30"
+  VIDEO_RESOLUTION: "1920x1080"
+  CROP_DEFAULT_WIDTH: "1280"
+  CROP_DEFAULT_HEIGHT: "720"
+  CROP_DEFAULT_X: "0"
+  CROP_DEFAULT_Y: "0"
+  ENABLE_GPU_ACCELERATION: "false"
+  
+  # Redis Cache Configuration
+  REDIS_DB: "0"
+  REDIS_KEY_PREFIX: "video-cropper:"
+  REDIS_TTL: "3600"
+  REDIS_MAX_CONNECTIONS: "50"
+  
+  # Database Configuration
+  DB_CONNECTION_POOL_SIZE: "10"
+  DB_CONNECTION_MAX_OVERFLOW: "20"
+  DB_CONNECTION_TIMEOUT: "30"
+  DB_STATEMENT_TIMEOUT: "60000"
+  
+  # Monitoring Configuration
+  METRICS_ENABLED: "true"
+  METRICS_PORT: "8080"
+  METRICS_PATH: "/metrics"
+  HEALTH_CHECK_PORT: "8080"
+  HEALTH_CHECK_PATH: "/health"
+  READY_CHECK_PATH: "/ready"
+  
+  # Tracing Configuration
+  TRACING_ENABLED: "true"
+  TRACING_SERVICE_NAME: "video-cropper"
+  TRACING_SAMPLE_RATE: "0.1"
+  JAEGER_AGENT_HOST: "jaeger-agent.monitoring.svc.cluster.local"
+  JAEGER_AGENT_PORT: "6831"
+  
+  # Feature Flags
+  ENABLE_PROFILING: "false"
+  ENABLE_DEBUG_MODE: "false"
+  ENABLE_DRY_RUN: "false"
+  ENABLE_WATERMARK: "false"
+  ENABLE_THUMBNAIL_GENERATION: "true"
+  
+  # Resource Limits
+  MAX_VIDEO_SIZE_MB: "5000"
+  MAX_PROCESSING_TIME_SECONDS: "600"
+  MAX_MEMORY_USAGE_MB: "2048"
+  
+  # Notification Configuration
+  NOTIFICATION_ENABLED: "true"
+  NOTIFICATION_WEBHOOK_TIMEOUT: "10"
+  NOTIFICATION_MAX_RETRIES: "3"

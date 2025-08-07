@@ -1,0 +1,35 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: video-cropper-pdb
+  namespace: video-processing
+  labels:
+    app: video-cropper
+    component: etl
+    tier: processing
+spec:
+  minAvailable: 1  # At least 1 pod must be available during disruption
+  selector:
+    matchLabels:
+      app: video-cropper
+      component: etl
+  # Alternative configuration using maxUnavailable
+  # maxUnavailable: 1  # Maximum 1 pod can be unavailable during disruption
+---
+# Additional PDB for critical processing with percentage
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: video-cropper-pdb-percentage
+  namespace: video-processing
+  labels:
+    app: video-cropper
+    component: etl
+    tier: processing
+spec:
+  minAvailable: 30%  # At least 30% of pods must be available
+  selector:
+    matchLabels:
+      app: video-cropper
+      component: etl
+  unhealthyPodEvictionPolicy: IfHealthyBudget  # Evict unhealthy pods if budget allows
