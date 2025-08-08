@@ -1,2 +1,103 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+.env/
+.env.local
+.env.*.local
+
+# Packaging / build
+build/
+dist/
+*.egg-info/
+.eggs/
+pip-wheel-metadata/
+*.whl
+.python-version
+
+# Byte-compiled / cache
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.pytype/
+.ipynb_checkpoints/
+
+# Test & coverage
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.tox/
+.nox/
+junit*.xml
+
+# Logs
+logs/
+*.log
+
+# Data / temp artifacts (adjust as needed)
+data/
+datasets/
+tmp/
+temp/
+output/
+outputs/
+artifacts/
+checkpoints/
+
+# Notebooks exports
+*.nbconvert.ipynb
+
+# Editors / IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*.DS_Store
+
+# Docker
+*.pid
+.docker/
+docker-compose.override.yml
+
+# Terraform
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl
+
+# Airflow / ETL tools
+airflow/logs/
+airflow/dags/__pycache__/
+airflow/.airflowenv
+airflow/unittests.cfg
+
+# Spark
+*.crc
+derby.log
+metastore_db/
+
+# Parquet/columnar temp
+*.parquet.crc
+
+# Secrets (double-check you’re not committing secrets elsewhere)
+secrets*/
+*.key
+*.pem
+*.p12
+*.jks
+
+# Misc
+.cache/
+coverage/
+node_modules/
+*.iml
+
 venv
 .venv
