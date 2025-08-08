@@ -18,7 +18,13 @@ from typing import Dict, Any, Optional, Tuple
 # Add project root to path
 project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
-sys.path.insert(0, str(project_root.parent.parent.parent / "utils" / "py"))
+# For Docker environment, utils is directly in /app/utils/py
+utils_path = project_root / "utils" / "py"
+if not utils_path.exists():
+    # For local development, utils might be in parent directories
+    utils_path = project_root.parent.parent.parent / "utils" / "py"
+if utils_path.exists():
+    sys.path.insert(0, str(utils_path))
 
 from config.config import ServiceConfig
 from src.core.border_crop import BorderCropProcessor
