@@ -72,21 +72,32 @@ echo -e "${GREEN}✓ Test environment created${NC}"
 # Step 3: Start local dependencies (if needed)
 echo -e "\n${YELLOW}Step 3: Checking local dependencies...${NC}"
 
-# Check if RabbitMQ is running
-if docker ps | grep -q rabbitmq; then
-    echo -e "${GREEN}✓ RabbitMQ is running${NC}"
+# Prefer shared RabbitMQ in root repo if available
+ROOT_RMQ_COMPOSE="$(cd "$PROJECT_DIR/../../.." && pwd)/rabbit-mq/docker-compose.yml"
+if [ -f "$ROOT_RMQ_COMPOSE" ]; then
+    echo -e "${YELLOW}Starting shared RabbitMQ via docker compose at $ROOT_RMQ_COMPOSE...${NC}"
+    (cd "$(dirname "$ROOT_RMQ_COMPOSE")" && docker compose up -d)
+    echo "Waiting for RabbitMQ to become healthy..."
+    for i in {1..20}; do
+      if docker ps --format '{{.Names}} {{.Status}}' | grep -q 'orn-rabbitmq.*(healthy)'; then
+        break
+      fi
+      sleep 2
+    done
 else
-    echo -e "${YELLOW}Starting RabbitMQ container...${NC}"
-    docker run -d \
-        --name rabbitmq-test \
-        -p 5672:5672 \
-        -p 15672:15672 \
-        -e RABBITMQ_DEFAULT_USER=guest \
-        -e RABBITMQ_DEFAULT_PASS=guest \
-        rabbitmq:3-management
-    
-    echo "Waiting for RabbitMQ to start..."
-    sleep 10
+    # Fallback: start a dedicated container
+    echo -e "${YELLOW}Starting standalone RabbitMQ container...${NC}"
+    if ! docker ps | grep -q rabbitmq; then
+      docker run -d \
+          --name rabbitmq-test \
+          -p 5672:5672 \
+          -p 15672:15672 \
+          -e RABBITMQ_DEFAULT_USER=guest \
+          -e RABBITMQ_DEFAULT_PASS=guest \
+          rabbitmq:3-management
+      echo "Waiting for RabbitMQ to start..."
+      sleep 10
+    fi
 fi
 
 # Check if MinIO is running (for S3 testing)

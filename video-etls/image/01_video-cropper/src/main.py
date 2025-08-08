@@ -327,6 +327,9 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
         s3_download_client = S3Client(
             bucket_name="oriane-contents",
             region=config.s3_region,
+            endpoint_url=getattr(config, "s3_endpoint_url", None),
+            access_key=getattr(config, "aws_access_key_id", None),
+            secret_key=getattr(config, "aws_secret_access_key", None),
         )
         logger.info("Connected to S3", bucket="oriane-contents", purpose="downloads")
     except Exception as e:
@@ -337,6 +340,9 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
         s3_upload_client = S3Client(
             bucket_name="oriane-crops",
             region=config.s3_region,
+            endpoint_url=getattr(config, "s3_endpoint_url", None),
+            access_key=getattr(config, "aws_access_key_id", None),
+            secret_key=getattr(config, "aws_secret_access_key", None),
         )
         logger.info("Connected to S3", bucket="oriane-crops", purpose="uploads")
     except Exception as e:

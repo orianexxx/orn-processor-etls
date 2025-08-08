@@ -242,6 +242,9 @@ class ServiceConfig:
         crop_cq: int = 18,
         s3_bucket: Optional[str] = None,
         s3_region: str = "us-east-1",
+        s3_endpoint_url: Optional[str] = None,
+        aws_access_key_id: Optional[str] = None,
+        aws_secret_access_key: Optional[str] = None,
         rabbitmq_host: str = "localhost",
         rabbitmq_port: int = 5672,
         rabbitmq_username: str = "guest",
@@ -288,6 +291,9 @@ class ServiceConfig:
         self.crop_cq = crop_cq
         self.s3_bucket = s3_bucket
         self.s3_region = s3_region
+        self.s3_endpoint_url = s3_endpoint_url
+        self.aws_access_key_id = aws_access_key_id
+        self.aws_secret_access_key = aws_secret_access_key
         self.rabbitmq_host = rabbitmq_host
         self.rabbitmq_port = rabbitmq_port
         self.rabbitmq_username = rabbitmq_username
@@ -360,6 +366,9 @@ class ServiceConfig:
                 health_check_port=app_config.health_check_port,
                 metrics_enabled=app_config.metrics_enabled,
                 log_level=app_config.log_level,
+                s3_endpoint_url=app_config.s3_endpoint_url,
+                aws_access_key_id=app_config.aws_access_key_id,
+                aws_secret_access_key=app_config.aws_secret_access_key,
             )
 
         # Fallback to old environment variables for backward compatibility
@@ -378,6 +387,9 @@ class ServiceConfig:
             crop_cq=int(os.getenv("CROP_CQ", os.getenv("ORN_CROP_CQ", "18"))),
             s3_bucket=os.getenv("S3_BUCKET"),
             s3_region=os.getenv("S3_REGION", os.getenv("AWS_REGION", "us-east-1")),
+            s3_endpoint_url=os.getenv("S3_ENDPOINT_URL", os.getenv("AWS_ENDPOINT_URL_S3")),
+            aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
+            aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
             rabbitmq_host=os.getenv("RABBITMQ_HOST", "localhost"),
             rabbitmq_port=int(os.getenv("RABBITMQ_PORT", "5672")),
             rabbitmq_username=os.getenv("RABBITMQ_USERNAME", "guest"),

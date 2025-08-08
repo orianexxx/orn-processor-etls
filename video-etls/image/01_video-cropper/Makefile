@@ -27,6 +27,8 @@ help:
 	@echo "  make lint           - Run linting checks"
 	@echo "  make format         - Format code with black"
 	@echo "  make clean          - Clean up temporary files"
+	@echo "  make poetry-install - Install deps with Poetry"
+	@echo "  make poetry-export  - Export lock to requirements/*.txt"
 	@echo ""
 	@echo "$(YELLOW)Docker:$(NC)"
 	@echo "  make docker-build   - Build Docker image"
@@ -162,6 +164,19 @@ run-debug:
 setup: install-dev
 	@echo "$(GREEN)Setting up development environment...$(NC)"
 	pre-commit install || true
+
+# Poetry targets
+.PHONY: poetry-install
+poetry-install:
+	@echo "$(GREEN)Installing Poetry and project deps...$(NC)"
+	curl -sSL https://install.python-poetry.org | python3 -
+	~/.local/bin/poetry install --no-root
+
+.PHONY: poetry-export
+poetry-export:
+	@echo "$(GREEN)Exporting Poetry lock to requirements/*.txt...$(NC)"
+	~/.local/bin/poetry export -f requirements.txt --without-hashes -o requirements/base.txt
+	~/.local/bin/poetry export -f requirements.txt --without-hashes -o requirements/prod.txt
 
 .PHONY: check
 check: lint test

@@ -1,0 +1,30 @@
+version: "3.9"
+
+services:
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: orn-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-guest}
+      # Uncomment below if you want to auto-load predefined queues/exchanges
+      # RABBITMQ_MANAGEMENT_LOAD_DEFINITIONS: /etc/rabbitmq/definitions.json
+    ports:
+      - "5672:5672" # AMQP
+      - "15672:15672" # HTTP management UI
+    # Uncomment and provide a definitions.json if you want pre-created queues
+    # volumes:
+    #   - ./definitions.json:/etc/rabbitmq/definitions.json:ro
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    labels:
+      org.opencontainers.image.title: "ORN Shared RabbitMQ"
+      org.opencontainers.image.description: "Shared RabbitMQ instance for all ETLs"
+
+networks:
+  default:
+    name: orn-shared-net

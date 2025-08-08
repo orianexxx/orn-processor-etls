@@ -12,10 +12,12 @@ from typing import Optional, Dict, Any
 try:
     import boto3
     from botocore.exceptions import ClientError, NoCredentialsError
+    from botocore.config import Config as BotoConfig
     S3_AVAILABLE = True
 except ImportError:
     S3_AVAILABLE = False
     boto3 = None  # type: ignore
+    BotoConfig = None  # type: ignore
 
 logger = logging.getLogger(__name__)
 
@@ -82,19 +84,24 @@ class S3Client:
 
         try:
             if access_key and secret_key:
-                self.client = boto3.client(
-                    's3',
-                    region_name=region,
-                    endpoint_url=endpoint_url,
+                # Create an explicit session to avoid profile lookup
+                session = boto3.session.Session(
                     aws_access_key_id=access_key,
                     aws_secret_access_key=secret_key,
+                    region_name=region,
+                )
+                self.client = session.client(
+                    's3',
+                    endpoint_url=endpoint_url,
+                    config=BotoConfig(signature_version='s3v4') if BotoConfig else None,
                 )
             else:
                 # Use default credentials (IAM role, ~/.aws/credentials, etc.)
-                self.client = boto3.client(
+                session = boto3.session.Session(region_name=region)
+                self.client = session.client(
                     's3',
-                    region_name=region,
                     endpoint_url=endpoint_url,
+                    config=BotoConfig(signature_version='s3v4') if BotoConfig else None,
                 )
             
             # Verify bucket exists
