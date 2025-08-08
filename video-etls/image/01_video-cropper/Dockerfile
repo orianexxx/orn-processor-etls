@@ -8,9 +8,8 @@ ENV PYTHONUNBUFFERED=1
 # Set the working directory in the container
 WORKDIR /app
 
-# Install system dependencies including FFmpeg
+# Install runtime dependencies only (FFmpeg)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
     ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
@@ -27,4 +26,4 @@ COPY . .
 EXPOSE 8000
 
 # Command to run the application
-CMD ["python", "src/main.py"]
+CMD ["python3", "src/main.py"]
