@@ -18,13 +18,18 @@ from typing import Dict, Any, Optional, Tuple
 # Add project root to path
 project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
-# For Docker environment, utils is directly in /app/utils/py
-utils_path = project_root / "utils" / "py"
-if not utils_path.exists():
-    # For local development, utils might be in parent directories
-    utils_path = project_root.parent.parent.parent / "utils" / "py"
-if utils_path.exists():
-    sys.path.insert(0, str(utils_path))
+# Resolve utils/py path for both Docker and local development
+# In Docker: /app/utils/py
+# Locally in this repo: ../../utils/py relative to this project_root
+candidate_utils_paths = [
+    project_root / "utils" / "py",
+    project_root.parent / "utils" / "py",
+    project_root.parent.parent / "utils" / "py",
+]
+for _p in candidate_utils_paths:
+    if _p.exists():
+        sys.path.insert(0, str(_p))
+        break
 
 from config.config import ServiceConfig
 from src.core.border_crop import BorderCropProcessor
@@ -255,9 +260,11 @@ def process_single_video(
         if s3_upload_client and processed_path.exists():
             logger.info(f"Uploading to S3", video_id=video_id, s3_key=upload_key)
             
+            # Use the configured output bucket from the upload client
+            target_bucket = getattr(s3_upload_client, "bucket_name", None) or "oriane-crops"
             s3_upload_client.upload_file(
                 local_path=str(processed_path),
-                bucket="oriane-crops",
+                bucket=target_bucket,
                 key=upload_key
             )
             result["s3_key"] = upload_key
@@ -305,6 +312,8 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
     # Initialize clients with DLQ support
     mq_client = create_mq_client(
         host=config.rabbitmq_host,
+        protocol=getattr(config, "rabbitmq_protocol", None),
+        virtual_host=getattr(config, "rabbitmq_vhost", "/"),
         port=config.rabbitmq_port,
         username=config.rabbitmq_username,
         password=config.rabbitmq_password,

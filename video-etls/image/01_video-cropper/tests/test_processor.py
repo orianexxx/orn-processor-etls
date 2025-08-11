@@ -49,7 +49,7 @@ class VideoProcessorSimulator:
         """
         # Simulate S3 key structure
         video_id = f"{platform}_{code}"
-        input_s3_key = f"videos/{platform}/{code}/original.mp4"
+        input_s3_key = f"videos/{platform}/{code}/video.mp4"
         
         print(f"\n[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] Processing message")
         print(f"  Video ID: {video_id}")
@@ -128,7 +128,7 @@ class VideoProcessorSimulator:
             # Simulate message structure as it would come from queue
             queue_message = {
                 "video_id": f"{message.get('platform')}_{message.get('code')}",
-                "input_s3_key": f"videos/{message.get('platform')}/{message.get('code')}/original.mp4",
+                "input_s3_key": f"videos/{message.get('platform')}/{message.get('code')}/video.mp4",
                 "job_id": f"job_{i}_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
                 "platform": message.get('platform'),
                 "code": message.get('code')

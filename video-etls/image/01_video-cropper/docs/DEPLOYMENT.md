@@ -57,6 +57,9 @@ docker push your-registry.com/video-cropper:latest
 kubectl create secret generic s3-credentials \
   --from-literal=AWS_ACCESS_KEY_ID=your-access-key \
   --from-literal=AWS_SECRET_ACCESS_KEY=your-secret-key \
+  --from-literal=AWS_REGION=us-east-1 \
+  --from-literal=S3_INPUT_BUCKET=oriane-contents \
+  --from-literal=S3_OUTPUT_BUCKET=oriane-crops \
   -n video-processing
 
 # Create RabbitMQ credentials secret

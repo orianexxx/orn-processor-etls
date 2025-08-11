@@ -6,6 +6,8 @@ through RabbitMQ for ETL pipeline coordination.
 
 import json
 import logging
+import os
+import socket
 import time
 from datetime import datetime, timedelta
 from typing import Any, Dict, Optional, Callable
@@ -33,6 +35,9 @@ class RabbitMQClient:
         queue_name: str = "video-processing",
         exchange: str = "",
         routing_key: Optional[str] = None,
+        # Connection extras
+        virtual_host: str = "/",
+        protocol: Optional[str] = None,  # amqp | amqps
         # DLQ configuration
         enable_dlq: bool = True,
         dlq_name: Optional[str] = None,
@@ -42,8 +47,6 @@ class RabbitMQClient:
         retry_ttl_multiplier: float = 2.0,  # Exponential backoff multiplier
         retry_ttl_max: int = 300000,  # Maximum TTL (5 minutes)
         permanent_dlq_name: Optional[str] = None,
-        # Virtual host
-        virtual_host: str = "/",
     ):
         """Initialize RabbitMQ client.
         
@@ -55,6 +58,8 @@ class RabbitMQClient:
             queue_name: Queue name for messaging
             exchange: Exchange name (empty for default)
             routing_key: Routing key (defaults to queue_name)
+            virtual_host: RabbitMQ virtual host (default: '/')
+            protocol: 'amqp' or 'amqps' (TLS)
             enable_dlq: Enable dead letter queue support
             dlq_name: Dead letter queue name (defaults to queue_name + '.dlq')
             dlq_exchange: DLQ exchange name (defaults to 'dlx')
@@ -71,7 +76,10 @@ class RabbitMQClient:
         self.queue_name = queue_name
         self.exchange = exchange
         self.routing_key = routing_key or queue_name
-        self.virtual_host = virtual_host
+        
+        # Connection extras
+        self.virtual_host = virtual_host or "/"
+        self.protocol = (protocol or "amqp").lower()
         
         # DLQ configuration
         self.enable_dlq = enable_dlq
@@ -104,16 +112,43 @@ class RabbitMQClient:
             return False
 
         try:
+            # Attempt to resolve the host early to provide clearer errors and fallbacks
+            resolved_host = self.host
+            try:
+                socket.getaddrinfo(self.host, self.port)
+            except socket.gaierror:
+                # Fallbacks: localhost -> 127.0.0.1, optional env override
+                if self.host in ("localhost", "ip6-localhost"):
+                    resolved_host = "127.0.0.1"
+                    logger.warning("RabbitMQ host '%s' not resolvable, falling back to %s", self.host, resolved_host)
+                else:
+                    fb = os.getenv("RABBITMQ_FALLBACK_HOST")
+                    if fb:
+                        resolved_host = fb
+                        logger.warning("RabbitMQ host '%s' not resolvable, using fallback %s", self.host, resolved_host)
+                    else:
+                        logger.error("RabbitMQ host '%s' not resolvable and no fallback provided", self.host)
+                        # Proceed anyway and let pika raise a meaningful error
+            
             credentials = pika.PlainCredentials(self.username, self.password)
+            ssl_options = None
+            if self.protocol == "amqps":
+                import ssl
+                context = ssl.create_default_context()
+                ssl_options = pika.SSLOptions(context)
+
             parameters = pika.ConnectionParameters(
-                host=self.host,
+                host=resolved_host,
                 port=self.port,
                 virtual_host=self.virtual_host,
                 credentials=credentials,
                 heartbeat=600,
                 blocked_connection_timeout=300,
+                connection_attempts=3,
+                retry_delay=2.0,
+                ssl_options=ssl_options,
             )
-            
+
             self.connection = pika.BlockingConnection(parameters)
             self.channel = self.connection.channel()
             

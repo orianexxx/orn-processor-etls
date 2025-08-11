@@ -14,28 +14,41 @@ Other modules and large helper folders exist but are not required for running th
 
 ### Requirements
 
-- Python 3.11+ (only if running without Docker)
+- Python 3.11+ (only if running without Docker; use Poetry)
 - FFmpeg (the Docker image installs it)
 
 ### Minimal configuration (.env)
 
-Place a `.env` next to this README or pass variables via `--env-file`:
+Use `config/.env` for all configuration (copy from `config/.env.sample`):
 
 ```
-# S3 / MinIO
-S3_REGION=us-east-1
-S3_ENDPOINT_URL=http://localhost:9000        # if using MinIO
-AWS_ACCESS_KEY_ID=minioadmin
-AWS_SECRET_ACCESS_KEY=minioadmin
+# --- AWS Region ---
+AWS_REGION=us-east-1
 
-# RabbitMQ
+# --- AWS Credentials (preferred by default) ---
+# Set static credentials to be used by the service. If set, AWS_PROFILE is ignored.
+AWS_ACCESS_KEY_ID=
+AWS_SECRET_ACCESS_KEY=
+
+# --- Optional AWS Profile (ignored when keys above are set) ---
+# AWS_PROFILE=default
+
+# --- S3 Buckets ---
+S3_INPUT_BUCKET=oriane-contents
+S3_OUTPUT_BUCKET=oriane-crops
+
+# --- S3 Endpoint ---
+# Leave unset for AWS. Only set for custom S3-compatible endpoints (e.g., MinIO)
+# S3_ENDPOINT_URL=http://localhost:9000
+
+# --- RabbitMQ ---
 RABBITMQ_HOST=localhost
 RABBITMQ_PORT=5672
 RABBITMQ_USERNAME=guest
 RABBITMQ_PASSWORD=guest
 RABBITMQ_QUEUE=video-cropper
 
-# Optional
+# --- Logging ---
 LOG_LEVEL=INFO
 ```
 
@@ -56,7 +69,7 @@ docker run --rm video-cropper-etl:local --version
 3. Run (requires RabbitMQ and S3/MinIO reachable via the env above)
 
 ```
-docker run --rm --env-file .env video-cropper-etl:local
+docker run --rm --env-file config/.env video-cropper-etl:local
 ```
 
 Notes:
@@ -76,7 +89,7 @@ Notes:
 Run the standalone validation to see examples of accepted/rejected paths:
 
 ```
-python3 tests/test_s3_validation.py
+poetry run python3 tests/test_s3_validation.py
 ```
 
 ### Project layout (essentials)

@@ -50,11 +50,16 @@ RABBITMQ_RETRY_TTL_MULTIPLIER=2
 RABBITMQ_RETRY_TTL_MAX=3600000
 RABBITMQ_PERMANENT_DLQ_NAME=video-cropper-test-permanent-dlq
 
-# S3 Configuration (Local Test - MinIO)
-S3_REGION=us-east-1
-S3_ENDPOINT_URL=http://localhost:9000
+# S3 Configuration
+AWS_REGION=us-east-1
+# Prefer static env keys by default; comment these for profile-based auth
 AWS_ACCESS_KEY_ID=minioadmin
 AWS_SECRET_ACCESS_KEY=minioadmin
+# AWS_PROFILE=default
+S3_INPUT_BUCKET=oriane-contents
+S3_OUTPUT_BUCKET=oriane-crops
+# Uncomment only if using a custom S3 endpoint (e.g., MinIO)
+S3_ENDPOINT_URL=http://localhost:9000
 
 # Service Configuration
 LOG_LEVEL=DEBUG

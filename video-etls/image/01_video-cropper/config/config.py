@@ -31,7 +31,7 @@ Environment Variables:
         See .env.sample for full list of available variables
 
 The module will automatically load from:
-    1. /home/quantium/labs/oriane/orn-processor-etls/video-etls/image/01_video-cropper/.env
+    1. config/.env
     2. Current directory .env (if above doesn't exist)
     3. Environment variables
 """
@@ -45,7 +45,7 @@ from typing import Optional
 from dotenv import load_dotenv
 
 # Default .env file location
-DEFAULT_ENV_PATH = Path("/home/quantium/labs/oriane/orn-processor-etls/video-etls/image/01_video-cropper/.env")
+DEFAULT_ENV_PATH = Path("config/.env")
 
 # Required environment variables
 REQUIRED_VARS = [
@@ -146,15 +146,15 @@ class AppConfig:
         # Get TMP_DIR with default
         tmp_dir = os.getenv("TMP_DIR", "/tmp")
         
-            # Resolve endpoint URL supporting multiple env aliases
-            _s3_endpoint = (
-                os.getenv("S3_ENDPOINT_URL")
-                or os.getenv("AWS_ENDPOINT_URL_S3")
-                or os.getenv("AWS_S3_ENDPOINT_URL")
-                or os.getenv("AWS_S3_ENDPOINT")
-            )
+        # Resolve endpoint URL supporting multiple env aliases
+        _s3_endpoint = (
+            os.getenv("S3_ENDPOINT_URL")
+            or os.getenv("AWS_ENDPOINT_URL_S3")
+            or os.getenv("AWS_S3_ENDPOINT_URL")
+            or os.getenv("AWS_S3_ENDPOINT")
+        )
 
-            return cls(
+        return cls(
             input_path=Path(os.getenv("INPUT_PATH")),
             output_path=Path(os.getenv("OUTPUT_PATH")),
             tmp_dir=Path(tmp_dir),
@@ -176,6 +176,8 @@ class AppConfig:
             crop_tune=os.getenv("ORN_CROP_TUNE", "film"),
             crop_cq=int(os.getenv("ORN_CROP_CQ", "23")),
             rabbitmq_host=os.getenv("RABBITMQ_HOST", "localhost"),
+            rabbitmq_vhost=os.getenv("RABBITMQ_VHOST", "/"),
+            rabbitmq_protocol=os.getenv("RABBITMQ_PROTOCOL", "amqp"),
             rabbitmq_port=int(os.getenv("RABBITMQ_PORT", "5672")),
             rabbitmq_username=os.getenv("RABBITMQ_USERNAME", "guest"),
             rabbitmq_password=os.getenv("RABBITMQ_PASSWORD", "guest"),

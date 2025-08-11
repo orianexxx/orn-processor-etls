@@ -20,9 +20,9 @@ spec:
             - containerPort: 15672
           env:
             - name: RABBITMQ_DEFAULT_USER
-              value: guest
+              value: video
             - name: RABBITMQ_DEFAULT_PASS
-              value: guest
+              value: video
 ---
 apiVersion: v1
 kind: Service
