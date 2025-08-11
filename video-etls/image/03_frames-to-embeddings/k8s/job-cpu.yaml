@@ -1,0 +1,25 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: frames-to-embeddings-cpu
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: etl
+          image: oriane/frames-to-embeddings:cpu
+          envFrom:
+            - configMapRef:
+                name: frames-to-embeddings-config
+            - secretRef:
+                name: frames-to-embeddings-secrets
+          ports:
+            - containerPort: 8081
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+            limits:
+              cpu: "1"
+              memory: "1Gi"

@@ -1,0 +1,46 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: etl-03-frames-to-embeddings
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: etl-03
+  template:
+    metadata:
+      labels:
+        app: etl-03
+    spec:
+      containers:
+        - name: etl03
+          image: orn/frames-to-embeddings:local
+          env:
+            - name: HEALTH_CHECK_PORT
+              value: "8081"
+          command: ["python3", "-c"]
+          args:
+            - |
+              import os, time
+              from services.health_server import HealthServer
+              port = int(os.getenv("HEALTH_CHECK_PORT", "8081"))
+              s = HealthServer(port=port)
+              s.start()
+              print(f"Health server started on :{port}")
+              while True:
+                  time.sleep(60)
+          ports:
+            - containerPort: 8081
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: etl-03
+spec:
+  selector:
+    app: etl-03
+  ports:
+    - name: http
+      port: 8081
+      targetPort: 8081
+

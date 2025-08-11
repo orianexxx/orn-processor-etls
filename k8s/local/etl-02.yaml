@@ -1,0 +1,46 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: etl-02-video-to-frames
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: etl-02
+  template:
+    metadata:
+      labels:
+        app: etl-02
+    spec:
+      containers:
+        - name: etl02
+          image: orn/video-to-frames:local
+          env:
+            - name: HEALTH_CHECK_PORT
+              value: "8081"
+          command: ["python3", "-c"]
+          args:
+            - |
+              import os, time
+              from src.services.health_server import HealthServer
+              port = int(os.getenv("HEALTH_CHECK_PORT", "8081"))
+              s = HealthServer(port=port)
+              s.start()
+              print(f"Health server started on :{port}")
+              while True:
+                  time.sleep(60)
+          ports:
+            - containerPort: 8081
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: etl-02
+spec:
+  selector:
+    app: etl-02
+  ports:
+    - name: http
+      port: 8081
+      targetPort: 8081
+

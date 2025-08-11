@@ -1,0 +1,25 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: orn-local
+
+resources:
+  - namespace.yaml
+  - rabbitmq.yaml
+  - qdrant.yaml
+  - etl-01.yaml
+  - etl-02.yaml
+  - etl-03.yaml
+
+# Allow overriding images if needed (defaults match run-local.sh build tags)
+images:
+  - name: orn/video-cropper
+    newName: orn/video-cropper
+    newTag: local
+  - name: orn/video-to-frames
+    newName: orn/video-to-frames
+    newTag: local
+  - name: orn/frames-to-embeddings
+    newName: orn/frames-to-embeddings
+    newTag: local
+

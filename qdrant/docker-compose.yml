@@ -1,0 +1,22 @@
+version: "3.9"
+
+services:
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: orn-qdrant
+    restart: unless-stopped
+    environment:
+      QDRANT_HTTP_PORT: ${QDRANT_HTTP_PORT:-6333}
+      QDRANT_GRPC_PORT: ${QDRANT_GRPC_PORT:-6334}
+    ports:
+      - "6333:6333" # HTTP API
+      - "6334:6334" # gRPC API
+    volumes:
+      - ./storage:/qdrant/storage
+    labels:
+      org.opencontainers.image.title: "ORN Shared Qdrant"
+      org.opencontainers.image.description: "Shared Qdrant vector DB for all ETLs"
+
+networks:
+  default:
+    name: orn-shared-net

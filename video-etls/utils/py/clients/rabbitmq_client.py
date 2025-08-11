@@ -42,6 +42,8 @@ class RabbitMQClient:
         retry_ttl_multiplier: float = 2.0,  # Exponential backoff multiplier
         retry_ttl_max: int = 300000,  # Maximum TTL (5 minutes)
         permanent_dlq_name: Optional[str] = None,
+        # Virtual host
+        virtual_host: str = "/",
     ):
         """Initialize RabbitMQ client.
         
@@ -69,6 +71,7 @@ class RabbitMQClient:
         self.queue_name = queue_name
         self.exchange = exchange
         self.routing_key = routing_key or queue_name
+        self.virtual_host = virtual_host
         
         # DLQ configuration
         self.enable_dlq = enable_dlq
@@ -105,6 +108,7 @@ class RabbitMQClient:
             parameters = pika.ConnectionParameters(
                 host=self.host,
                 port=self.port,
+                virtual_host=self.virtual_host,
                 credentials=credentials,
                 heartbeat=600,
                 blocked_connection_timeout=300,

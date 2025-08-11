@@ -1,0 +1,101 @@
+"""Service configuration for Frames → Embeddings ETL."""
+from __future__ import annotations
+
+import os
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+from dotenv import load_dotenv
+
+# Default .env location inside this service
+DEFAULT_ENV_PATH = Path(__file__).resolve().parent / ".env"
+
+
+@dataclass
+class ServiceConfig:
+    # Directories
+    tmp_dir: Path
+    frames_tmp_dir: Path
+
+    # S3
+    aws_region: str
+    s3_frames_bucket: str
+    s3_frames_subdir: str
+    aws_access_key: Optional[str] = None
+    aws_secret_key: Optional[str] = None
+
+    # RabbitMQ
+    mq_host: str = "localhost"
+    mq_port: int = 5672
+    mq_user: str = "guest"
+    mq_pass: str = "guest"
+    mq_queue: str = "frames-to-embeddings"
+    mq_vhost: str = "/"
+    job_message_limit: int = 100
+
+    # Qdrant
+    qdrant_url: str = "http://localhost:6333"
+    qdrant_api_key: Optional[str] = None
+    qdrant_collection: str = "watched_frames"
+    embedding_dimension: int = 512
+
+    # Model
+    model_name: str = "jinaai/jina-clip-v2"
+    model_device: str = "cpu"  # cpu, cuda, mps, or auto
+    model_batch_size: int = 32
+
+    # Health/Logging
+    health_check_port: int = 8081
+    log_level: str = "INFO"
+
+    @classmethod
+    def from_env(cls, env_file: Optional[Path] = None) -> "ServiceConfig":
+        # Load .env if exists
+        chosen = env_file or DEFAULT_ENV_PATH
+        if chosen.exists():
+            load_dotenv(chosen)
+        else:
+            load_dotenv()  # current dir fallback
+
+        # Also try to load shared RabbitMQ env from repo root (rabbit-mq/.env)
+        try:
+            # Walk up to find repo root containing 'rabbit-mq'
+            here = Path(__file__).resolve()
+            for parent in [here.parent, *here.parents]:
+                candidate = parent.parent.parent.parent / "rabbit-mq" / ".env"
+                if candidate.exists():
+                    load_dotenv(candidate)
+                    break
+        except Exception:
+            pass
+
+        tmp_dir = Path(os.getenv("TMP_DIR", "/tmp"))
+        frames_tmp_dir = Path(os.getenv("FRAMES_TMP_DIR", "/tmp/oriane/frames"))
+
+        return cls(
+            tmp_dir=tmp_dir,
+            frames_tmp_dir=frames_tmp_dir,
+            aws_region=os.getenv("AWS_REGION", "us-east-1"),
+            s3_frames_bucket=os.getenv("S3_FRAMES_BUCKET", "oriane-frames"),
+            s3_frames_subdir=os.getenv("S3_FRAMES_PREFIX", "frames"),
+            aws_access_key=os.getenv("AWS_ACCESS_KEY_ID"),
+            aws_secret_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
+            mq_host=os.getenv("RABBITMQ_HOST", os.getenv("RABBITMQ_DEFAULT_HOST", "localhost")),
+            mq_port=int(os.getenv("RABBITMQ_PORT", "5672")),
+            mq_user=os.getenv("RABBITMQ_USERNAME", os.getenv("RABBITMQ_DEFAULT_USER", "guest")),
+            mq_pass=os.getenv("RABBITMQ_PASSWORD", os.getenv("RABBITMQ_DEFAULT_PASS", "guest")),
+            mq_queue=os.getenv("RABBITMQ_QUEUE", "frames-to-embeddings"),
+            mq_vhost=os.getenv("RABBITMQ_VHOST", "/"),
+            job_message_limit=int(os.getenv("JOB_MESSAGE_LIMIT", "100")),
+            qdrant_url=os.getenv("QDRANT_URL", "http://localhost:6333"),
+            qdrant_api_key=os.getenv("QDRANT_API_KEY") or None,
+            qdrant_collection=os.getenv("QDRANT_COLLECTION", "watched_frames"),
+            embedding_dimension=int(os.getenv("EMBEDDING_DIMENSION", "512")),
+            model_name=os.getenv("MODEL_NAME", "jinaai/jina-clip-v2"),
+            model_device=os.getenv("MODEL_DEVICE", "cpu"),
+            model_batch_size=int(os.getenv("MODEL_BATCH_SIZE", "32")),
+            health_check_port=int(os.getenv("HEALTH_CHECK_PORT", "8081")),
+            log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
+        )

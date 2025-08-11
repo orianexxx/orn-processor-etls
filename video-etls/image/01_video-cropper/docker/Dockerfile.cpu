@@ -13,11 +13,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy requirements files
-COPY requirements/ ./requirements/
-
-# Install Python dependencies
-RUN pip install --no-cache-dir -r requirements/prod.txt
+# Copy Poetry project files and export dependencies
+COPY pyproject.toml poetry.lock* ./
+RUN pip install --no-cache-dir poetry \
+    && poetry self add poetry-plugin-export \
+    && poetry export -f requirements.txt --without-hashes -o /tmp/requirements.txt \
+    && pip install --no-cache-dir -r /tmp/requirements.txt \
+    && rm -f /tmp/requirements.txt
 
 # Copy the rest of the application's code
 COPY . .
