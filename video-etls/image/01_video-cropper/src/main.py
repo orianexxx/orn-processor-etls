@@ -324,27 +324,31 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
     s3_upload_client = None
     
     try:
+        # Buckets may be overridden via env/config
+        input_bucket = getattr(config, "s3_input_bucket", None) or "oriane-contents"
+        output_bucket = getattr(config, "s3_output_bucket", None) or "oriane-crops"
+
         s3_download_client = S3Client(
-            bucket_name="oriane-contents",
+            bucket_name=input_bucket,
             region=config.s3_region,
             endpoint_url=getattr(config, "s3_endpoint_url", None),
             access_key=getattr(config, "aws_access_key_id", None),
             secret_key=getattr(config, "aws_secret_access_key", None),
         )
-        logger.info("Connected to S3", bucket="oriane-contents", purpose="downloads")
+        logger.info("Connected to S3", bucket=input_bucket, purpose="downloads")
     except Exception as e:
         logger.critical("Failed to connect to S3", bucket="oriane-contents", error=str(e))
         sys.exit(1)
     
     try:
         s3_upload_client = S3Client(
-            bucket_name="oriane-crops",
+            bucket_name=output_bucket,
             region=config.s3_region,
             endpoint_url=getattr(config, "s3_endpoint_url", None),
             access_key=getattr(config, "aws_access_key_id", None),
             secret_key=getattr(config, "aws_secret_access_key", None),
         )
-        logger.info("Connected to S3", bucket="oriane-crops", purpose="uploads")
+        logger.info("Connected to S3", bucket=output_bucket, purpose="uploads")
     except Exception as e:
         logger.critical("Failed to connect to S3", bucket="oriane-crops", error=str(e))
         sys.exit(1)
@@ -465,7 +469,7 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
             )
             
             s3_download_client.download_file(
-                bucket="oriane-contents",
+                bucket=input_bucket,
                 key=input_s3_key,
                 local_path=str(local_path)
             )

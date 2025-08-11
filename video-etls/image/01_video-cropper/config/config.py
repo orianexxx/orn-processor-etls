@@ -71,6 +71,8 @@ class AppConfig:
     aws_secret_access_key: Optional[str] = None
     aws_region: str = "us-east-1"
     s3_bucket: Optional[str] = None
+    s3_input_bucket: Optional[str] = None
+    s3_output_bucket: Optional[str] = None
     s3_endpoint_url: Optional[str] = None
 
     # Crop detection settings
@@ -144,7 +146,15 @@ class AppConfig:
         # Get TMP_DIR with default
         tmp_dir = os.getenv("TMP_DIR", "/tmp")
         
-        return cls(
+            # Resolve endpoint URL supporting multiple env aliases
+            _s3_endpoint = (
+                os.getenv("S3_ENDPOINT_URL")
+                or os.getenv("AWS_ENDPOINT_URL_S3")
+                or os.getenv("AWS_S3_ENDPOINT_URL")
+                or os.getenv("AWS_S3_ENDPOINT")
+            )
+
+            return cls(
             input_path=Path(os.getenv("INPUT_PATH")),
             output_path=Path(os.getenv("OUTPUT_PATH")),
             tmp_dir=Path(tmp_dir),
@@ -153,7 +163,9 @@ class AppConfig:
             aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
             aws_region=os.getenv("AWS_REGION", "us-east-1"),
             s3_bucket=os.getenv("S3_BUCKET"),
-            s3_endpoint_url=os.getenv("S3_ENDPOINT_URL"),
+            s3_input_bucket=os.getenv("S3_INPUT_BUCKET", os.getenv("S3_BUCKET")),
+            s3_output_bucket=os.getenv("S3_OUTPUT_BUCKET", os.getenv("S3_BUCKET")),
+            s3_endpoint_url=_s3_endpoint,
             crop_probes=int(os.getenv("ORN_CROP_PROBES", "5")),
             crop_clip_secs=int(os.getenv("ORN_CROP_CLIP_SECS", "5")),
             crop_safe_margin=int(os.getenv("ORN_CROP_SAFE_MARGIN", "4")),
@@ -241,6 +253,8 @@ class ServiceConfig:
         crop_tune: str = "film",
         crop_cq: int = 18,
         s3_bucket: Optional[str] = None,
+        s3_input_bucket: Optional[str] = None,
+        s3_output_bucket: Optional[str] = None,
         s3_region: str = "us-east-1",
         s3_endpoint_url: Optional[str] = None,
         aws_access_key_id: Optional[str] = None,
@@ -290,6 +304,8 @@ class ServiceConfig:
         self.crop_tune = crop_tune
         self.crop_cq = crop_cq
         self.s3_bucket = s3_bucket
+        self.s3_input_bucket = s3_input_bucket
+        self.s3_output_bucket = s3_output_bucket
         self.s3_region = s3_region
         self.s3_endpoint_url = s3_endpoint_url
         self.aws_access_key_id = aws_access_key_id
@@ -352,6 +368,8 @@ class ServiceConfig:
                 crop_tune=app_config.crop_tune,
                 crop_cq=app_config.crop_cq,
                 s3_bucket=app_config.s3_bucket,
+                s3_input_bucket=app_config.s3_input_bucket,
+                s3_output_bucket=app_config.s3_output_bucket,
                 s3_region=app_config.aws_region,
                 rabbitmq_host=app_config.rabbitmq_host,
                 rabbitmq_port=app_config.rabbitmq_port,
@@ -375,6 +393,14 @@ class ServiceConfig:
         # Get TMP_DIR with default
         tmp_dir = os.getenv("TMP_DIR", "/tmp")
         
+        # Resolve endpoint URL supporting multiple env aliases
+        _s3_endpoint = (
+            os.getenv("S3_ENDPOINT_URL")
+            or os.getenv("AWS_ENDPOINT_URL_S3")
+            or os.getenv("AWS_S3_ENDPOINT_URL")
+            or os.getenv("AWS_S3_ENDPOINT")
+        )
+
         return cls(
             tmp_dir=Path(os.getenv("CROP_TMP_DIR", tmp_dir)),
             crop_clip_secs=int(os.getenv("CROP_CLIP_SECS", os.getenv("ORN_CROP_CLIP_SECS", "10"))),
@@ -386,8 +412,10 @@ class ServiceConfig:
             crop_tune=os.getenv("CROP_TUNE", os.getenv("ORN_CROP_TUNE", "film")),
             crop_cq=int(os.getenv("CROP_CQ", os.getenv("ORN_CROP_CQ", "18"))),
             s3_bucket=os.getenv("S3_BUCKET"),
+            s3_input_bucket=os.getenv("S3_INPUT_BUCKET", os.getenv("S3_BUCKET", "oriane-contents")),
+            s3_output_bucket=os.getenv("S3_OUTPUT_BUCKET", os.getenv("S3_BUCKET", "oriane-crops")),
             s3_region=os.getenv("S3_REGION", os.getenv("AWS_REGION", "us-east-1")),
-            s3_endpoint_url=os.getenv("S3_ENDPOINT_URL", os.getenv("AWS_ENDPOINT_URL_S3")),
+            s3_endpoint_url=_s3_endpoint,
             aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
             aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
             rabbitmq_host=os.getenv("RABBITMQ_HOST", "localhost"),

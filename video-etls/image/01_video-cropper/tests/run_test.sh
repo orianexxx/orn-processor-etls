@@ -17,7 +17,7 @@ SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 
 echo -e "${GREEN}╔══════════════════════════════════════════════════════════════╗${NC}"
-echo -e "${GREEN}║         VIDEO CROPPER ETL - DOCKER TEST SUITE               ║${NC}"
+echo -e "${GREEN}║         VIDEO CROPPER ETL - DOCKER TEST SUITE                ║${NC}"
 echo -e "${GREEN}╚══════════════════════════════════════════════════════════════╝${NC}"
 echo ""
 
@@ -39,19 +39,19 @@ if docker images --format "{{.Repository}}:{{.Tag}}" | grep -q "^${IMAGE_NAME}$"
             echo -e "${GREEN}  ✓ Using existing image (built $(($AGE_SECONDS / 60)) minutes ago)${NC}"
         else
             echo "  Rebuilding image (existing image is $(($AGE_SECONDS / 3600)) hours old)..."
-            docker build -f docker/Dockerfile -t "$IMAGE_NAME" .
+            docker build -f docker/Dockerfile.test -t "$IMAGE_NAME" .
         fi
     fi
 else
     echo "  Building new image..."
-    docker build -f docker/Dockerfile -t "$IMAGE_NAME" .
+    docker build -f docker/Dockerfile.test -t "$IMAGE_NAME" .
 fi
 
 echo -e "${GREEN}  ✓ Docker image ready: $IMAGE_NAME${NC}\n"
 
 # Step 2: Verify test messages exist
 echo -e "${YELLOW}[Step 2/3] Verifying test data...${NC}"
-TEST_FILE="$PROJECT_DIR/test/test_messages.json"
+TEST_FILE="$PROJECT_DIR/tests/test_messages.json"
 
 if [ ! -f "$TEST_FILE" ]; then
     echo -e "${RED}  ✗ Test file not found: $TEST_FILE${NC}"
@@ -76,11 +76,11 @@ docker rm -f video-cropper-test 2>/dev/null || true
 echo -e "${BLUE}  Starting container...${NC}"
 docker run -d \
     --name video-cropper-test \
-    -v "$PROJECT_DIR/test:/app/test:ro" \
-    -v "$PROJECT_DIR/health_server.py:/app/health_server.py:ro" \
+    -v "$PROJECT_DIR/tests:/app/tests:ro" \
+    -v "$PROJECT_DIR/src/services/health_server.py:/app/health_server.py:ro" \
     -p 8080:8080 \
     "$IMAGE_NAME" \
-    python /app/test/test_processor.py
+    python /app/tests/test_processor.py
 
 # Wait for container to start
 sleep 2
