@@ -370,7 +370,7 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
     def process_message(message: Any) -> None:
         """Process a single message from the queue."""
         nonlocal messages_processed
-
+        
         # Support both single-dict and batch (list of dicts)
         if isinstance(message, list):
             logger.info(
@@ -505,7 +505,7 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
                     except Exception as _:
                         # Fall through to error path if validation fails
                         pass
-
+        
         if not input_s3_key:
             logger.error(
                 "Invalid message: missing input_s3_key",

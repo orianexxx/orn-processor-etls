@@ -459,7 +459,8 @@ class RabbitMQClient:
     def consume_messages(
         self,
         callback: Callable[[Any], None],
-        auto_ack: bool = False
+        auto_ack: bool = False,
+        idle_timeout_seconds: float = 5.0,
     ) -> None:
         """Start consuming messages with a callback.
         
@@ -471,69 +472,94 @@ class RabbitMQClient:
             logger.warning("RabbitMQ not connected")
             return
 
-        def wrapper(ch, method, properties, body):
-            try:
-                data = json.loads(body.decode('utf-8'))
-                if isinstance(data, dict):
-                    logger.debug(f"Processing message: {data.get('video_id', 'unknown')}")
-                elif isinstance(data, list):
-                    logger.debug(f"Processing batch of {len(data)} messages")
-                else:
-                    logger.debug("Processing message (unknown shape)")
-                
-                # Get retry count from headers
-                retry_count = self.get_retry_count_from_headers(properties)
-                
-                # Add retry information to data if present
-                if retry_count > 0:
-                    retry_meta = {
-                        'retry_count': retry_count,
-                        'headers': dict(properties.headers) if properties.headers else {}
-                    }
-                    if isinstance(data, dict):
-                        data['_retry_metadata'] = retry_meta
-                    elif isinstance(data, list):
-                        for item in data:
-                            if isinstance(item, dict):
-                                item['_retry_metadata'] = retry_meta
-                
-                callback(data)
-                
-                if not auto_ack:
-                    ch.basic_ack(delivery_tag=method.delivery_tag)
-                    
-            except Exception as e:
-                logger.error(f"Error processing message: {e}")
-                if not auto_ack:
-                    # If DLQ is enabled, send to DLQ instead of requeuing
-                    if self.enable_dlq:
-                        retry_count = self.get_retry_count_from_headers(properties)
-                        self.send_to_dlq(
-                            data=data,
-                            failure_reason="Message processing failed",
-                            retry_count=retry_count,
-                            original_error=str(e)
-                        )
-                        # Acknowledge the message to remove it from the main queue
-                        ch.basic_ack(delivery_tag=method.delivery_tag)
-                    else:
-                        # Default behavior: requeue the message
-                        ch.basic_nack(delivery_tag=method.delivery_tag, requeue=True)
-
+        # Use generator-based consumption with inactivity timeout so we can exit when idle
         try:
+            assert self.channel is not None
             self.channel.basic_qos(prefetch_count=1)
-            self.channel.basic_consume(
-                queue=self.queue_name,
-                on_message_callback=wrapper,
-                auto_ack=auto_ack
-            )
-            
+
             logger.info("Starting message consumption...")
-            self.channel.start_consuming()
+            last_activity = time.time()
+
+            for method, properties, body in self.channel.consume(
+                queue=self.queue_name,
+                inactivity_timeout=idle_timeout_seconds,
+            ):
+                # Inactivity tick
+                if method is None:
+                    if time.time() - last_activity >= idle_timeout_seconds:
+                        logger.warning(
+                            f"No messages received for {idle_timeout_seconds}s - exiting consumption"
+                        )
+                        # Cancel consumer and break
+                        try:
+                            self.channel.cancel()
+                        except Exception:
+                            pass
+                        break
+                    continue
+
+                try:
+                    data = json.loads(body.decode('utf-8'))
+                    if isinstance(data, dict):
+                        logger.debug(f"Processing message: {data.get('video_id', 'unknown')}")
+                    elif isinstance(data, list):
+                        logger.debug(f"Processing batch of {len(data)} messages")
+                    else:
+                        logger.debug("Processing message (unknown shape)")
+
+                    # Get retry count from headers
+                    retry_count = self.get_retry_count_from_headers(properties)
+
+                    # Add retry information to data if present
+                    if retry_count > 0:
+                        retry_meta = {
+                            'retry_count': retry_count,
+                            'headers': dict(properties.headers) if properties.headers else {}
+                        }
+                        if isinstance(data, dict):
+                            data['_retry_metadata'] = retry_meta
+                        elif isinstance(data, list):
+                            for item in data:
+                                if isinstance(item, dict):
+                                    item['_retry_metadata'] = retry_meta
+
+                    callback(data)
+
+                    if not auto_ack:
+                        self.channel.basic_ack(delivery_tag=method.delivery_tag)
+
+                    last_activity = time.time()
+
+                except Exception as e:
+                    logger.error(f"Error processing message: {e}")
+                    if not auto_ack:
+                        # If DLQ is enabled, send to DLQ instead of requeuing
+                        if self.enable_dlq:
+                            retry_count = self.get_retry_count_from_headers(properties)
+                            # Attempt to parse body again for DLQ payload
+                            try:
+                                parsed = json.loads(body.decode('utf-8'))
+                            except Exception:
+                                parsed = {'raw': body.decode('utf-8', errors='ignore')}
+                            self.send_to_dlq(
+                                data=parsed,
+                                failure_reason="Message processing failed",
+                                retry_count=retry_count,
+                                original_error=str(e)
+                            )
+                            # Acknowledge the message to remove it from the main queue
+                            self.channel.basic_ack(delivery_tag=method.delivery_tag)
+                        else:
+                            # Default behavior: requeue the message
+                            self.channel.basic_nack(delivery_tag=method.delivery_tag, requeue=True)
             
         except KeyboardInterrupt:
             logger.info("Stopping message consumption...")
-            self.channel.stop_consuming()
+            try:
+                if self.channel:
+                    self.channel.cancel()
+            except Exception:
+                pass
         except Exception as e:
             logger.error(f"Error in message consumption: {e}")
 
