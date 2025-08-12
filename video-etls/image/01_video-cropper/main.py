@@ -412,9 +412,60 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
                     raise KeyboardInterrupt("Message limit reached")
             return
 
-        video_id = message.get("video_id", "unknown") if isinstance(message, dict) else "unknown"
-        input_s3_key = message.get("input_s3_key") if isinstance(message, dict) else None
-        job_id = message.get("job_id") if isinstance(message, dict) else None
+        # If dict wrapper contains a list (e.g., 'items', 'messages', 'records'), treat as batch
+        if isinstance(message, dict):
+            for wrapper_key in ("items", "messages", "records", "batch"):
+                inner = message.get(wrapper_key)
+                if isinstance(inner, list):
+                    return process_message(inner)
+
+        # Normalize message into a dict if possible
+        if isinstance(message, str):
+            # Try JSON first; if not JSON, treat as S3 key string
+            try:
+                parsed = json.loads(message)
+                if isinstance(parsed, dict):
+                    message = parsed
+                elif isinstance(parsed, list):
+                    return process_message(parsed)
+            except Exception:
+                message = {"input_s3_key": message}
+
+        if isinstance(message, dict):
+            # Some producers embed payload under 'message' or 'data'
+            for embed_key in ("message", "data", "payload"):
+                embedded = message.get(embed_key)
+                if isinstance(embedded, dict):
+                    message = embedded
+                    break
+                if isinstance(embedded, str):
+                    try:
+                        parsed = json.loads(embedded)
+                        if isinstance(parsed, dict):
+                            message = parsed
+                            break
+                    except Exception:
+                        # Not JSON; assume it's an S3 key
+                        message = {"input_s3_key": embedded}
+                        break
+
+        # Extract aliases
+        def first_key(d: Dict[str, Any], keys) -> Optional[Any]:
+            for k in keys:
+                if k in d:
+                    return d[k]
+            return None
+
+        if isinstance(message, dict):
+            video_id = first_key(message, ["video_id", "videoId", "id", "code"]) or "unknown"
+            input_s3_key = first_key(message, [
+                "input_s3_key", "s3_input_key", "inputKey", "s3_key", "s3Key", "key", "path", "video_s3_key", "videoKey", "input"
+            ])
+            job_id = first_key(message, ["job_id", "jobId", "job"]) or None
+        else:
+            video_id = "unknown"
+            input_s3_key = None
+            job_id = None
         
         # Optional: Allow override of platform and code from message
         platform_override = message.get("platform")
@@ -432,6 +483,29 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
             message_number=messages_processed + 1
         )
         
+        if not input_s3_key:
+            # Derive from platform/code if provided by producer (production format)
+            if isinstance(message, dict):
+                plat_raw = message.get("platform")
+                code_raw = message.get("code")
+                if plat_raw and code_raw:
+                    try:
+                        plat, cod = validate_platform_code(str(plat_raw), str(code_raw))
+                        input_s3_key = f"{plat}/{cod}/video.mp4"
+                        message["input_s3_key"] = input_s3_key
+                        if video_id == "unknown":
+                            video_id = cod
+                        logger.info(
+                            "Derived input_s3_key from platform/code",
+                            video_id=video_id,
+                            platform=plat,
+                            code=cod,
+                            input_s3_key=input_s3_key,
+                        )
+                    except Exception as _:
+                        # Fall through to error path if validation fails
+                        pass
+
         if not input_s3_key:
             logger.error(
                 "Invalid message: missing input_s3_key",
