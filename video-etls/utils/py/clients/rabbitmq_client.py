@@ -263,7 +263,7 @@ class RabbitMQClient:
 
     def send_to_dlq(
         self,
-        data: Dict[str, Any],
+        data: Any,
         failure_reason: str,
         retry_count: int = 0,
         original_error: Optional[str] = None,
@@ -286,12 +286,20 @@ class RabbitMQClient:
             return False
         
         try:
+            # Build a tolerant label for logs
+            if isinstance(data, dict):
+                msg_label = data.get('video_id', 'unknown')
+            elif isinstance(data, list):
+                msg_label = f"batch[{len(data)}]"
+            else:
+                msg_label = type(data).__name__
+
             # Check if max retries exceeded
             if retry_count >= self.max_retries:
                 # Send to permanent DLQ
                 logger.warning(
                     f"Message exceeded max retries ({self.max_retries}), "
-                    f"sending to permanent DLQ: {data.get('video_id', 'unknown')}"
+                    f"sending to permanent DLQ: {msg_label}"
                 )
                 
                 headers = {
@@ -316,7 +324,7 @@ class RabbitMQClient:
                     properties=properties,
                 )
                 
-                logger.info(f"Message sent to permanent DLQ: {data.get('video_id', 'unknown')}")
+                logger.info(f"Message sent to permanent DLQ: {msg_label}")
                 return True
             
             # Calculate retry delay
@@ -332,8 +340,8 @@ class RabbitMQClient:
                 "x-next-retry-after-ms": retry_after_ms,
             }
             
-            # Add original message timestamp if not present
-            if "x-original-timestamp" not in data:
+            # Add original message timestamp if not present (only for dict payloads)
+            if isinstance(data, dict) and "x-original-timestamp" not in data:
                 headers["x-original-timestamp"] = datetime.utcnow().isoformat()
             
             properties = pika.BasicProperties(
@@ -354,7 +362,7 @@ class RabbitMQClient:
             
             logger.info(
                 f"Message sent to DLQ for retry #{retry_count + 1} "
-                f"(retry after {retry_after_ms}ms): {data.get('video_id', 'unknown')}"
+                f"(retry after {retry_after_ms}ms): {msg_label}"
             )
             return True
             
@@ -409,7 +417,7 @@ class RabbitMQClient:
             logger.error(f"Error sending message: {e}")
             return False
 
-    def receive_message(self, auto_ack: bool = False) -> Optional[Dict[str, Any]]:
+    def receive_message(self, auto_ack: bool = False) -> Optional[Any]:
         """Receive a single message from the queue.
         
         Args:
@@ -430,7 +438,12 @@ class RabbitMQClient:
             
             if method:
                 data = json.loads(body.decode('utf-8'))
-                logger.debug(f"Message received: {data.get('video_id', 'unknown')}")
+                if isinstance(data, dict):
+                    logger.debug(f"Message received: {data.get('video_id', 'unknown')}")
+                elif isinstance(data, list):
+                    logger.debug(f"Message received (batch size={len(data)})")
+                else:
+                    logger.debug("Message received (unknown shape)")
                 
                 if not auto_ack:
                     self.channel.basic_ack(delivery_tag=method.delivery_tag)
@@ -445,7 +458,7 @@ class RabbitMQClient:
 
     def consume_messages(
         self,
-        callback: Callable[[Dict[str, Any]], None],
+        callback: Callable[[Any], None],
         auto_ack: bool = False
     ) -> None:
         """Start consuming messages with a callback.
@@ -461,17 +474,28 @@ class RabbitMQClient:
         def wrapper(ch, method, properties, body):
             try:
                 data = json.loads(body.decode('utf-8'))
-                logger.debug(f"Processing message: {data.get('video_id', 'unknown')}")
+                if isinstance(data, dict):
+                    logger.debug(f"Processing message: {data.get('video_id', 'unknown')}")
+                elif isinstance(data, list):
+                    logger.debug(f"Processing batch of {len(data)} messages")
+                else:
+                    logger.debug("Processing message (unknown shape)")
                 
                 # Get retry count from headers
                 retry_count = self.get_retry_count_from_headers(properties)
                 
                 # Add retry information to data if present
                 if retry_count > 0:
-                    data['_retry_metadata'] = {
+                    retry_meta = {
                         'retry_count': retry_count,
                         'headers': dict(properties.headers) if properties.headers else {}
                     }
+                    if isinstance(data, dict):
+                        data['_retry_metadata'] = retry_meta
+                    elif isinstance(data, list):
+                        for item in data:
+                            if isinstance(item, dict):
+                                item['_retry_metadata'] = retry_meta
                 
                 callback(data)
                 

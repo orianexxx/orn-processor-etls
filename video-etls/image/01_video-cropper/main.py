@@ -367,20 +367,61 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
     # Track processed messages for job lifecycle
     messages_processed = 0
     
-    def process_message(message: Dict[str, Any]) -> None:
+    def process_message(message: Any) -> None:
         """Process a single message from the queue."""
         nonlocal messages_processed
-        
-        video_id = message.get("video_id", "unknown")
-        input_s3_key = message.get("input_s3_key")
-        job_id = message.get("job_id")
+
+        # Support both single-dict and batch (list of dicts)
+        if isinstance(message, list):
+            logger.info(
+                "Batch message received",
+                batch_size=len(message),
+                message_number=messages_processed + 1,
+            )
+            for item in message:
+                try:
+                    # Reuse the same handler for a single item
+                    process_message(item)
+                except Exception as e:
+                    # Handle item-level failure without failing the entire batch
+                    try:
+                        retry_metadata = item.get("_retry_metadata", {}) if isinstance(item, dict) else {}
+                        retry_count = retry_metadata.get("retry_count", 0)
+                        if config.rabbitmq_enable_dlq:
+                            mq_client.send_to_dlq(
+                                data=item if isinstance(item, dict) else {"raw": item},
+                                failure_reason="Message processing failed",
+                                retry_count=retry_count,
+                                original_error=str(e),
+                            )
+                        else:
+                            logger.error(
+                                "Failed to process item in batch",
+                                error=str(e),
+                            )
+                    except Exception as dlq_err:
+                        logger.error("Failed to send batch item to DLQ", error=str(dlq_err))
+
+                # After each item, enforce message limit
+                if message_limit and messages_processed >= message_limit:
+                    logger.info(
+                        "Message limit reached, shutting down",
+                        messages_processed=messages_processed,
+                        limit=message_limit,
+                    )
+                    raise KeyboardInterrupt("Message limit reached")
+            return
+
+        video_id = message.get("video_id", "unknown") if isinstance(message, dict) else "unknown"
+        input_s3_key = message.get("input_s3_key") if isinstance(message, dict) else None
+        job_id = message.get("job_id") if isinstance(message, dict) else None
         
         # Optional: Allow override of platform and code from message
         platform_override = message.get("platform")
         code_override = message.get("code")
         
         # Check if this is a retry
-        retry_metadata = message.get("_retry_metadata", {})
+        retry_metadata = message.get("_retry_metadata", {}) if isinstance(message, dict) else {}
         retry_count = retry_metadata.get("retry_count", 0)
         
         logger.info(
