@@ -4,6 +4,8 @@ FROM python:3.11-slim
 # Set environment variables
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
+# Ensure Python can import shared utils when present (will be extended later)
+ENV PYTHONPATH=/app:/app/utils/py
 
 # Set the working directory in the container
 WORKDIR /app
@@ -13,19 +15,36 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
+# Allow building from repo root or service dir
+ARG SERVICE_DIR="."
+ENV SERVICE_DIR=${SERVICE_DIR}
+
 # Copy Poetry project files and export dependencies
-COPY pyproject.toml poetry.lock* ./
+COPY ${SERVICE_DIR}/pyproject.toml .
+COPY ${SERVICE_DIR}/poetry.lock* .
 RUN pip install --no-cache-dir poetry \
     && poetry self add poetry-plugin-export \
     && poetry export -f requirements.txt --without-hashes -o /tmp/requirements.txt \
     && pip install --no-cache-dir -r /tmp/requirements.txt \
     && rm -f /tmp/requirements.txt
 
-# Copy the rest of the application's code
+# Copy the service code (supports building from repo root via SERVICE_DIR)
 COPY . .
+
+# If building from repo root as context, copy shared utils into place
+# This is a no-op when not present
+RUN if [ -d "/app/video-etls/utils/py" ] && [ ! -d "/app/utils/py" ]; then \
+      mkdir -p /app/utils && cp -r /app/video-etls/utils/py /app/utils/py; \
+    fi
+
+# Switch working directory to the service directory (root if SERVICE_DIR='.')
+WORKDIR /app/$SERVICE_DIR
+
+# Ensure Python can import the service package by default
+ENV PYTHONPATH=/app/$SERVICE_DIR:/app:/app/utils/py
 
 # Expose the port the app runs on
 EXPOSE 8000
 
-# Command to run the application
-CMD ["python3", "src/main.py"]
+# Default command: run the ETL service
+CMD ["python3", "main.py"]

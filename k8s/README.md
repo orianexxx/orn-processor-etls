@@ -48,14 +48,16 @@ kubectl create secret generic video-cropper-secrets \
 ### 2. ConfigMap Customization
 
 Edit `configmap.yaml` to adjust:
+
 - Queue configuration (RabbitMQ/SQS/Redis)
-- Storage settings (S3/MinIO)
+- Storage settings (S3)
 - Video processing parameters
 - Resource limits
 
 ### 3. Job Configuration
 
 Modify `job.yaml` to set:
+
 - `completions`: Total number of videos to process
 - `parallelism`: Number of concurrent pods
 - `resources`: CPU/memory requests and limits
@@ -142,6 +144,7 @@ kubectl top pods -n video-processing -l app=video-cropper
 ### Prometheus Metrics
 
 The job exposes metrics on port 8080 at `/metrics`:
+
 - `video_processing_queue_depth`
 - `video_processing_rate`
 - `video_processing_errors`
@@ -166,6 +169,7 @@ kubectl patch job video-cropper-job -n video-processing \
 ### Automatic Scaling
 
 The HPA automatically scales based on:
+
 1. CPU utilization (70%)
 2. Memory utilization (80%)
 3. Queue depth (10 messages per pod)
@@ -174,6 +178,7 @@ The HPA automatically scales based on:
 ### KEDA Scaling
 
 If using KEDA, the ScaledJob will:
+
 - Scale to zero when no messages
 - Scale up to 50 concurrent jobs
 - Monitor RabbitMQ/SQS/Redis queue depth
@@ -183,40 +188,45 @@ If using KEDA, the ScaledJob will:
 ### Common Issues
 
 1. **Pods not starting**
+
    ```bash
    kubectl describe pod <pod-name> -n video-processing
    kubectl logs <pod-name> -n video-processing --previous
    ```
 
 2. **Image pull errors**
+
    ```bash
    # Check if image exists
    kubectl get pods -n video-processing -o jsonpath='{.items[*].spec.containers[*].image}'
-   
+
    # Check imagePullSecrets
    kubectl get secret -n video-processing
    ```
 
 3. **Resource limits**
+
    ```bash
    # Check resource quota
    kubectl describe resourcequota -n video-processing
-   
+
    # Check limit ranges
    kubectl describe limitrange -n video-processing
    ```
 
 4. **Network connectivity**
+
    ```bash
    # Test network policy
    kubectl run test-pod --rm -i --tty --image=busybox -n video-processing -- sh
    ```
 
 5. **Queue connection issues**
+
    ```bash
    # Check queue credentials
    kubectl get secret video-cropper-secrets -n video-processing -o yaml
-   
+
    # Test connectivity
    kubectl exec -it <pod-name> -n video-processing -- nc -zv rabbitmq.messaging.svc.cluster.local 5672
    ```

@@ -13,7 +13,7 @@ ENV/
 .env.*.local
 
 # Testing
-.coverage
+.coveragen
 .pytest_cache/
 htmlcov/
 .tox/

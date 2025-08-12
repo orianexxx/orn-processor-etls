@@ -73,6 +73,19 @@ class BorderCropProcessor:
             self._copy_file(src, dst)
             return dst
 
+        # Sanitize crop rectangle against source dimensions and codec constraints
+        video_dims = self._probe_video_dimensions(src)
+        if video_dims is None:
+            logger.warning("⚠️  [crop] %s unable to probe dimensions – copying", src.name)
+            self._copy_file(src, dst)
+            return dst
+
+        rect = self._sanitize_rect(rect, video_dims)
+        if rect is None:
+            logger.warning("⚠️  [crop] %s invalid crop after sanitize – copying", src.name)
+            self._copy_file(src, dst)
+            return dst
+
         logger.debug("[crop] %s applying crop %s", src.name, rect)
         try:
             self._run_ffmpeg_crop(src, dst, rect)
@@ -155,6 +168,63 @@ class BorderCropProcessor:
 
         return x, y, w, h
 
+    def _probe_video_dimensions(self, video_path: Path) -> Optional[Tuple[int, int]]:
+        ffprobe = which("ffprobe")
+        if not ffprobe:
+            return None
+        cmd = [
+            ffprobe,
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height",
+            "-of",
+            "csv=s=x:p=0",
+            str(video_path),
+        ]
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            if result.returncode != 0:
+                return None
+            line = result.stdout.strip().splitlines()[0]
+            width_str, height_str = line.split("x")
+            return int(width_str), int(height_str)
+        except Exception:
+            return None
+
+    def _sanitize_rect(
+        self, rect: Tuple[int, int, int, int], dims: Tuple[int, int]
+    ) -> Optional[Tuple[int, int, int, int]]:
+        x, y, w, h = rect
+        video_w, video_h = dims
+
+        # Guard non-positive
+        if w <= 0 or h <= 0 or video_w <= 0 or video_h <= 0:
+            return None
+
+        # Clamp x/y within frame
+        x = max(0, min(x, max(0, video_w - 2)))
+        y = max(0, min(y, max(0, video_h - 2)))
+
+        # Clamp width/height to remaining frame from x/y
+        max_w = max(1, video_w - x)
+        max_h = max(1, video_h - y)
+        w = min(w, max_w)
+        h = min(h, max_h)
+
+        # Ensure even dimensions for typical yuv420p
+        if w % 2 == 1:
+            w -= 1
+        if h % 2 == 1:
+            h -= 1
+
+        if w <= 0 or h <= 0:
+            return None
+
+        return x, y, w, h
+
     def _run_ffmpeg_crop(self, src: Path, dst: Path, rect: Tuple[int, int, int, int]) -> None:
         ffmpeg = which("ffmpeg")
         if not ffmpeg:
@@ -170,6 +240,9 @@ class BorderCropProcessor:
             str(src),
             "-vf",
             f"crop={w}:{h}:{x}:{y}",
+            # Enforce a widely-compatible pixel format to avoid color artifacts
+            "-pix_fmt",
+            "yuv420p",
             "-c:v",
             self.config.crop_encoder,
             "-preset",

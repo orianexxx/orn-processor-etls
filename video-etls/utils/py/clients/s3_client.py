@@ -1,7 +1,7 @@
 """s3_utils.py – S3 storage utilities
 
 Provides utilities for uploading and downloading files from S3,
-with support for both AWS S3 and MinIO.
+with support for AWS S3 and generic S3-compatible endpoints.
 """
 
 import logging
@@ -67,7 +67,7 @@ class S3Client:
         Args:
             bucket_name: S3 bucket name
             region: AWS region
-            endpoint_url: Custom endpoint URL (for MinIO)
+            endpoint_url: Custom endpoint URL (S3-compatible)
             access_key: AWS access key ID
             secret_key: AWS secret access key
         """
@@ -242,6 +242,19 @@ class S3Client:
             logger.error(f"Error checking file existence: {e}")
             return False
 
+    def head_object(self, bucket: str, key: str) -> Optional[Dict[str, Any]]:
+        """Get object metadata (e.g., ETag) if it exists.
+        Returns None if not found."""
+        if not self.client:
+            return None
+        try:
+            return self.client.head_object(Bucket=bucket, Key=key)
+        except ClientError as e:
+            if e.response['Error']['Code'] == '404':
+                return None
+            logger.error(f"Error in head_object for s3://{bucket}/{key}: {e}")
+            return None
+
     def delete_file(self, s3_key: str) -> bool:
         """Delete a file from S3.
         
@@ -291,6 +304,20 @@ class S3Client:
         except Exception as e:
             logger.error(f"Failed to generate presigned URL: {e}")
             return None
+
+    def copy_object(self, src_bucket: str, src_key: str, dest_bucket: str, dest_key: str) -> None:
+        """Server-side copy from src to dest without downloading locally."""
+        if not self.client:
+            raise S3ConnectionError("S3 client not initialized")
+        try:
+            self.client.copy(
+                CopySource={"Bucket": src_bucket, "Key": src_key},
+                Bucket=dest_bucket,
+                Key=dest_key,
+            )
+            logger.info(f"Copied s3://{src_bucket}/{src_key} to s3://{dest_bucket}/{dest_key}")
+        except Exception as e:
+            raise S3UploadError(f"Failed to copy s3://{src_bucket}/{src_key} to s3://{dest_bucket}/{dest_key}: {e}")
 
 
 class MockS3Client:

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
-Job Processor Module for Video Cropper ETL
+Generic Job Processor Module for ETL Services
 
-Handles message processing with lifecycle management, health checks, and metrics collection.
+A reusable job processor with lifecycle management, health checks, and metrics collection.
+Each ETL service can inherit from this and implement the abstract methods.
 """
 
 import os
@@ -11,20 +12,14 @@ import signal
 import time
 import threading
 import logging
-from typing import Optional, Dict, Any, Callable
+from typing import Optional, Dict, Any, Callable, Protocol, runtime_checkable
 from datetime import datetime, timedelta
 from dataclasses import dataclass, field
 from enum import Enum
 import json
 from http.server import HTTPServer, BaseHTTPRequestHandler
 import traceback
-
-# Add parent directory to path for imports
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from py.aws_clients import AWSClients
-from py.message_handler import MessageHandler
-from py.config import Config
+from abc import ABC, abstractmethod
 
 
 class HealthStatus(Enum):
@@ -98,6 +93,60 @@ class ProcessingMetrics:
         }
 
 
+@runtime_checkable
+class MessageProcessor(Protocol):
+    """Protocol for message processing implementations"""
+    
+    def process_message(self, message_body: Dict[str, Any]) -> bool:
+        """
+        Process a single message
+        
+        Args:
+            message_body: Parsed message body
+            
+        Returns:
+            bool: True if processing succeeded, False otherwise
+        """
+        ...
+    
+    def initialize(self) -> None:
+        """Initialize the message processor (optional)"""
+        ...
+    
+    def cleanup(self) -> None:
+        """Clean up resources (optional)"""
+        ...
+
+
+@runtime_checkable
+class QueueClient(Protocol):
+    """Protocol for queue client implementations"""
+    
+    def receive_message(self, queue_url: str, max_messages: int = 1, 
+                       wait_time_seconds: int = 10, visibility_timeout: int = 300) -> Dict[str, Any]:
+        """Receive messages from queue"""
+        ...
+    
+    def delete_message(self, queue_url: str, receipt_handle: str) -> None:
+        """Delete message from queue"""
+        ...
+
+
+@runtime_checkable
+class ETLConfig(Protocol):
+    """Protocol for ETL configuration"""
+    
+    @property
+    def queue_url(self) -> str:
+        """Queue URL for message processing"""
+        ...
+    
+    @property
+    def health_check_port(self) -> int:
+        """Port for health check server"""
+        ...
+
+
 class HealthCheckHandler(BaseHTTPRequestHandler):
     """HTTP handler for health check endpoints"""
     
@@ -152,9 +201,9 @@ class HealthCheckHandler(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(data).encode())
 
 
-class JobProcessor:
+class GenericJobProcessor:
     """
-    Main job processor class with lifecycle management
+    Generic job processor with lifecycle management
     
     Features:
     - Configurable message limit
@@ -162,23 +211,34 @@ class JobProcessor:
     - Health check endpoints
     - Metrics collection
     - Resource cleanup
+    - Pluggable message processing
+    - Pluggable queue client
     """
     
-    def __init__(self, config: Config, message_limit: Optional[int] = None):
+    def __init__(
+        self, 
+        config: ETLConfig, 
+        queue_client: QueueClient,
+        message_processor: MessageProcessor,
+        message_limit: Optional[int] = None,
+        service_name: str = "generic-etl"
+    ):
         """
         Initialize job processor
         
         Args:
-            config: Configuration object
+            config: Configuration object implementing ETLConfig protocol
+            queue_client: Queue client implementing QueueClient protocol
+            message_processor: Message processor implementing MessageProcessor protocol
             message_limit: Optional limit on number of messages to process
+            service_name: Name of the service for logging
         """
         self.config = config
+        self.queue_client = queue_client
+        self.message_processor = message_processor
         self.message_limit = message_limit
-        self.logger = logging.getLogger(__name__)
-        
-        # Initialize components
-        self.aws_clients = None
-        self.message_handler = None
+        self.service_name = service_name
+        self.logger = logging.getLogger(f"{__name__}.{service_name}")
         
         # Processing state
         self.is_running = False
@@ -196,7 +256,7 @@ class JobProcessor:
         # Signal handlers
         self._setup_signal_handlers()
         
-        self.logger.info(f"JobProcessor initialized with message_limit={message_limit}")
+        self.logger.info(f"{service_name} JobProcessor initialized with message_limit={message_limit}")
     
     def _setup_signal_handlers(self):
         """Setup graceful shutdown signal handlers"""
@@ -216,16 +276,13 @@ class JobProcessor:
             self.logger.info("Waiting for current message processing to complete...")
     
     def initialize_resources(self):
-        """Initialize AWS clients and message handler"""
+        """Initialize message processor and start health server"""
         try:
             self.logger.info("Initializing resources...")
             
-            # Initialize AWS clients
-            self.aws_clients = AWSClients(self.config)
-            self.aws_clients.initialize()
-            
-            # Initialize message handler
-            self.message_handler = MessageHandler(self.config, self.aws_clients)
+            # Initialize message processor
+            if hasattr(self.message_processor, 'initialize'):
+                self.message_processor.initialize()
             
             # Start health check server
             self._start_health_server()
@@ -239,7 +296,9 @@ class JobProcessor:
     def _start_health_server(self):
         """Start HTTP server for health checks"""
         try:
-            health_port = int(os.getenv('HEALTH_CHECK_PORT', '8080'))
+            health_port = getattr(self.config, 'health_check_port', 8080)
+            if isinstance(health_port, str):
+                health_port = int(health_port)
             
             # Create handler with reference to self
             handler = lambda *args, **kwargs: HealthCheckHandler(self, *args, **kwargs)
@@ -261,7 +320,7 @@ class JobProcessor:
     def run(self):
         """Main processing loop"""
         self.is_running = True
-        self.logger.info("Starting job processor...")
+        self.logger.info(f"Starting {self.service_name} job processor...")
         
         try:
             # Initialize resources
@@ -311,12 +370,12 @@ class JobProcessor:
         """
         try:
             with self.processing_lock:
-                # Receive message from SQS
-                messages = self.aws_clients.sqs_client.receive_message(
-                    QueueUrl=self.config.sqs_queue_url,
-                    MaxNumberOfMessages=1,
-                    WaitTimeSeconds=10,  # Long polling
-                    VisibilityTimeout=300  # 5 minutes
+                # Receive message from queue
+                messages = self.queue_client.receive_message(
+                    queue_url=self.config.queue_url,
+                    max_messages=1,
+                    wait_time_seconds=10,  # Long polling
+                    visibility_timeout=300  # 5 minutes
                 )
                 
                 if 'Messages' not in messages or not messages['Messages']:
@@ -334,8 +393,8 @@ class JobProcessor:
                     # Parse message body
                     body = json.loads(message['Body'])
                     
-                    # Process through message handler
-                    success = self.message_handler.process_message(body)
+                    # Process through message processor
+                    success = self.message_processor.process_message(body)
                     
                     # Update metrics
                     processing_time = time.time() - start_time
@@ -343,9 +402,9 @@ class JobProcessor:
                     
                     if success:
                         # Delete message from queue
-                        self.aws_clients.sqs_client.delete_message(
-                            QueueUrl=self.config.sqs_queue_url,
-                            ReceiptHandle=message['ReceiptHandle']
+                        self.queue_client.delete_message(
+                            queue_url=self.config.queue_url,
+                            receipt_handle=message['ReceiptHandle']
                         )
                         
                         self.metrics.messages_processed += 1
@@ -363,9 +422,9 @@ class JobProcessor:
                     self.metrics.messages_skipped += 1
                     
                     # Delete invalid message
-                    self.aws_clients.sqs_client.delete_message(
-                        QueueUrl=self.config.sqs_queue_url,
-                        ReceiptHandle=message['ReceiptHandle']
+                    self.queue_client.delete_message(
+                        queue_url=self.config.queue_url,
+                        receipt_handle=message['ReceiptHandle']
                     )
                     
                 except Exception as e:
@@ -409,15 +468,9 @@ class JobProcessor:
                 self.health_server.shutdown()
                 self.logger.info("Health check server stopped")
             
-            # Clean up AWS clients
-            if self.aws_clients:
-                # Any AWS client cleanup if needed
-                pass
-            
-            # Clean up message handler
-            if self.message_handler:
-                # Any message handler cleanup if needed
-                pass
+            # Clean up message processor
+            if hasattr(self.message_processor, 'cleanup'):
+                self.message_processor.cleanup()
             
             self.is_running = False
             self.logger.info("Resource cleanup completed")
@@ -459,8 +512,8 @@ class JobProcessor:
         return (
             self.is_running and 
             not self.shutdown_requested and
-            self.aws_clients is not None and
-            self.message_handler is not None
+            self.queue_client is not None and
+            self.message_processor is not None
         )
     
     def get_metrics(self) -> Dict[str, Any]:
@@ -471,6 +524,7 @@ class JobProcessor:
             Dict: Current metrics as dictionary
         """
         return {
+            "service": self.service_name,
             "status": {
                 "health": self.get_health_status().value,
                 "ready": self.is_ready(),
@@ -481,42 +535,17 @@ class JobProcessor:
         }
 
 
-def main():
-    """Main entry point"""
-    # Setup logging
-    logging.basicConfig(
-        level=logging.INFO,
-        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-    )
+class SimpleETLConfig:
+    """Simple implementation of ETLConfig for basic use cases"""
     
-    logger = logging.getLogger(__name__)
+    def __init__(self, queue_url: str, health_check_port: int = 8080):
+        self._queue_url = queue_url
+        self._health_check_port = health_check_port
     
-    try:
-        # Load configuration
-        config = Config()
-        
-        # Get message limit from environment
-        message_limit = os.getenv('MESSAGE_LIMIT')
-        if message_limit:
-            message_limit = int(message_limit)
-            logger.info(f"Message limit set to {message_limit}")
-        
-        # Create and run processor
-        processor = JobProcessor(config, message_limit)
-        processor.run()
-        
-        logger.info("Job processor completed successfully")
-        sys.exit(0)
-        
-    except KeyboardInterrupt:
-        logger.info("Process interrupted by user")
-        sys.exit(130)
-        
-    except Exception as e:
-        logger.error(f"Fatal error: {str(e)}")
-        logger.error(traceback.format_exc())
-        sys.exit(1)
-
-
-if __name__ == "__main__":
-    main()
+    @property
+    def queue_url(self) -> str:
+        return self._queue_url
+    
+    @property
+    def health_check_port(self) -> int:
+        return self._health_check_port 

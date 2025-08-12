@@ -38,8 +38,8 @@ S3_INPUT_BUCKET=oriane-contents
 S3_OUTPUT_BUCKET=oriane-crops
 
 # --- S3 Endpoint ---
-# Leave unset for AWS. Only set for custom S3-compatible endpoints (e.g., MinIO)
-# S3_ENDPOINT_URL=http://localhost:9000
+# Leave unset for AWS. Only set for custom S3-compatible endpoints.
+# S3_ENDPOINT_URL=http://example-s3-compatible.local:9000
 
 # --- RabbitMQ ---
 RABBITMQ_HOST=localhost
@@ -66,7 +66,7 @@ docker build -t video-cropper-etl:local .
 docker run --rm video-cropper-etl:local --version
 ```
 
-3. Run (requires RabbitMQ and S3/MinIO reachable via the env above)
+3. Run (requires RabbitMQ and S3 reachable via the env above)
 
 ```
 docker run --rm --env-file config/.env video-cropper-etl:local
@@ -74,8 +74,8 @@ docker run --rm --env-file config/.env video-cropper-etl:local
 
 Notes:
 
-- This service expects messages on RabbitMQ and access to S3/MinIO buckets.
-- If you need a minimal local stack (RabbitMQ + MinIO), ask and we’ll provide a tiny compose file; the existing `docker/docker-compose.yml` is not used by this service.
+- This service expects messages on RabbitMQ and access to S3 buckets.
+- The existing `docker/docker-compose.yml` in `docker/` is not used by this service.
 
 ### S3 path rules (enforced)
 
@@ -114,7 +114,3 @@ poetry run python3 tests/test_s3_validation.py
 
 - Do I need the extra Dockerfiles and the large compose under `docker/`? No, not for this service.
 - Do I need to install dependencies locally? No, use the Docker image. If you want local runs, use Poetry from `pyproject.toml`.
-
-### License
-
-MIT

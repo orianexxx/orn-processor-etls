@@ -1,0 +1,61 @@
+# Root dockerignore for video-etls build context
+
+# VCS
+.git/
+.gitignore
+
+# Python envs and caches
+**/__pycache__/
+**/*.py[cod]
+**/*.so
+**/.mypy_cache/
+**/.pytest_cache/
+**/.tox/
+**/.pytype/
+**/.coverage*
+**/htmlcov/
+**/.ipynb_checkpoints/
+
+# Virtual environments
+**/.venv/
+**/venv/
+**/env/
+**/ENV/
+
+# Node
+**/node_modules/
+**/npm-debug.log*
+**/yarn-debug.log*
+**/yarn-error.log*
+
+# OS junk
+**/.DS_Store
+**/.AppleDouble
+**/.LSOverride
+**/Thumbs.db
+**/ehthumbs.db
+**/Desktop.ini
+**/.directory
+**/.Trash-*
+
+# Docker compose files inside submodules/services (Dockerfiles may be needed by -f path)
+**/docker-compose*.yml
+
+# Build artifacts
+**/build/
+**/dist/
+**/*.egg-info/
+**/.eggs/
+
+# Docs and k8s (not needed in runtime image)
+**/docs/
+**/k8s/
+
+# Logs and editor files
+**/*.log
+**/*.swp
+**/*.swo
+**/*~
+**/.idea/
+**/.vscode/
+**/*.sublime-*

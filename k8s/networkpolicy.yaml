@@ -81,17 +81,7 @@ spec:
     ports:
     - protocol: TCP
       port: 6379
-  # Allow access to S3/MinIO
-  - to:
-    - namespaceSelector:
-        matchLabels:
-          name: storage
-      podSelector:
-        matchLabels:
-          app: minio
-    ports:
-    - protocol: TCP
-      port: 9000
+  # Allow access to AWS S3 and external services over HTTPS/HTTP
   # Allow external HTTPS for AWS S3, webhooks, etc.
   - to:
     - ipBlock:

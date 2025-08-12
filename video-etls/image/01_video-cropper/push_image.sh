@@ -2,6 +2,7 @@
 
 # Exit on any error
 set -e
+set -o pipefail
 
 # Resolve script directory for absolute paths
 SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
@@ -16,9 +17,90 @@ fi
 
 # Configuration with sensible defaults, overridable via env or config/.env
 : "${IMAGE_NAME:=orn-etl-video-cropper-py}"
-: "${AWS_REGION:=us-east-1}"
-: "${ACCOUNT_ID:=$(aws sts get-caller-identity --query Account --output text 2>/dev/null || echo 509399609859)}"
 : "${TAG:=latest}"
+
+# Build control
+SKIP_BUILD=false
+BUILD_ARGS=()
+
+usage() {
+  cat <<EOF
+Push the 01_video-cropper Docker image to AWS ECR.
+
+Usage: $(basename "$0") [options] [-- <build_image.sh options>]
+
+Options:
+  -n, --name <image_name>   Image name (default: ${IMAGE_NAME})
+  -t, --tag <tag>           Image tag (default: ${TAG})
+  -P, --profile <name>      AWS CLI profile to use (overrides env credentials)
+      --prefer-env          Prefer AWS env credentials instead of local profile
+      --skip-build          Skip building and push existing local image
+  -h, --help                Show this help and exit
+
+Pass-through:
+  Anything after "--" is forwarded to build_image.sh. Examples:
+    $(basename "$0") -t dev -- --no-cache --from-root -p linux/amd64
+
+Examples:
+  $(basename "$0") -t dev                 # build via build_image.sh then push
+  $(basename "$0") --skip-build -t dev    # push already-built local image
+EOF
+}
+
+# Parse arguments (allow forwarding to build_image.sh via --)
+CLI_AWS_PROFILE=""
+PREFER_ENV=false
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -n|--name)
+      IMAGE_NAME="$2"; shift 2 ;;
+    -t|--tag)
+      TAG="$2"; shift 2 ;;
+    -P|--profile)
+      CLI_AWS_PROFILE="$2"; shift 2 ;;
+    --prefer-env)
+      PREFER_ENV=true; shift ;;
+    --skip-build)
+      SKIP_BUILD=true; shift ;;
+    -h|--help)
+      usage; exit 0 ;;
+    --)
+      shift
+      BUILD_ARGS=("$@")
+      break ;;
+    *)
+      echo "Unknown option: $1" >&2
+      usage; exit 1 ;;
+  esac
+done
+
+# Prefer using AWS CLI profile over static access keys
+# Order of precedence: --profile flag > AWS_CLI_PROFILE > AWS_PROFILE
+AWS_PROFILE_EFFECTIVE="${CLI_AWS_PROFILE:-${AWS_CLI_PROFILE:-${AWS_PROFILE:-}}}"
+
+# Prefer local AWS profile by default; ignore env creds unless explicitly requested
+if [ "${PREFER_ENV}" != true ]; then
+  unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_DEFAULT_PROFILE
+fi
+
+# Build optional AWS CLI flags
+AWS_FLAGS=()
+if [ -n "${AWS_PROFILE_EFFECTIVE}" ]; then
+  AWS_FLAGS+=(--profile "${AWS_PROFILE_EFFECTIVE}")
+  export AWS_PROFILE="${AWS_PROFILE_EFFECTIVE}"
+fi
+
+# Resolve region from env or profile; fallback to us-east-1
+if [ -z "${AWS_REGION:-}" ]; then
+  AWS_REGION=$(aws "${AWS_FLAGS[@]}" configure get region 2>/dev/null || true)
+fi
+if [ -z "${AWS_REGION:-}" ]; then
+  AWS_REGION="us-east-1"
+fi
+
+# Resolve account id using the selected profile (if provided)
+: "${ACCOUNT_ID:=$(aws "${AWS_FLAGS[@]}" sts get-caller-identity --query Account --output text 2>/dev/null || echo 509399609859)}"
+
 ECR_REPO="${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/${IMAGE_NAME}"
 
 # Colors for output (only if terminal supports it)
@@ -41,44 +123,36 @@ cleanup() {
 
 echo -e "${YELLOW}Starting deployment process...${NC}"
 
+if [ -n "${AWS_PROFILE_EFFECTIVE}" ]; then
+  echo -e "${YELLOW}Using AWS CLI profile: ${AWS_PROFILE_EFFECTIVE}${NC}"
+fi
+
 # Create ECR repository if it doesn't exist
-if ! aws ecr describe-repositories --repository-names "${IMAGE_NAME}" --region "${AWS_REGION}" 2>/dev/null; then
+if ! aws ecr describe-repositories --repository-names "${IMAGE_NAME}" --region "${AWS_REGION}" "${AWS_FLAGS[@]}" 2>/dev/null; then
   echo -e "${YELLOW}Creating ECR repository...${NC}"
-  aws ecr create-repository --repository-name "${IMAGE_NAME}" --region "${AWS_REGION}"
+  aws ecr create-repository --repository-name "${IMAGE_NAME}" --region "${AWS_REGION}" "${AWS_FLAGS[@]}"
 fi
 
 # Authenticate Docker to ECR
 echo -e "${YELLOW}Authenticating with ECR...${NC}"
-aws ecr get-login-password --region "${AWS_REGION}" | docker login --username AWS --password-stdin "${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+aws ecr get-login-password --region "${AWS_REGION}" "${AWS_FLAGS[@]}" | docker login --username AWS --password-stdin "${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
 
-# Force Docker to build in the right AWS ECR format
-export DOCKER_BUILDKIT=0
+# Use BuildKit for faster, leaner builds
+export DOCKER_BUILDKIT=1
 export DOCKER_CLI_EXPERIMENTAL=enabled
 
-# Build Docker image (defaults to latest tag)
-echo -e "${YELLOW}Building Docker image...${NC}"
-if ! docker build --platform linux/amd64 --tag "${IMAGE_NAME}:${TAG}" "${SCRIPT_DIR}"; then
-  echo "Error: Docker build failed"
-  exit 1
+# Optionally build Docker image using reusable script
+if [ "${SKIP_BUILD}" != true ]; then
+  echo -e "${YELLOW}Building Docker image via build_image.sh...${NC}"
+  if ! "${SCRIPT_DIR}/build_image.sh" -n "${IMAGE_NAME}" -t "${TAG}" ${BUILD_ARGS:+"${BUILD_ARGS[@]}"}; then
+    echo "Error: build_image.sh failed"
+    exit 1
+  fi
+else
+  echo -e "${YELLOW}Skipping build. Will push existing local image: ${IMAGE_NAME}:${TAG}${NC}"
 fi
 
-# Save Docker image to tar file
-echo -e "${YELLOW}Saving Docker image to tar file...${NC}"
-if ! docker save -o "${SCRIPT_DIR}/${IMAGE_NAME}.tar" "${IMAGE_NAME}:${TAG}"; then
-  echo "Error: Failed to save Docker image"
-  exit 1
-fi
-
-# Remove local Docker image to ensure a clean load
-echo -e "${YELLOW}Removing local Docker image...${NC}"
-docker rmi "${IMAGE_NAME}:${TAG}" || true
-
-# Load Docker image from tar file
-echo -e "${YELLOW}Loading Docker image from tar file...${NC}"
-if ! docker load -i "${SCRIPT_DIR}/${IMAGE_NAME}.tar"; then
-  echo "Error: Failed to load Docker image"
-  exit 1
-fi
+# Skip save/load; push directly
 
 # Tag and push image to ECR
 echo -e "${YELLOW}Tagging and pushing image to ECR...${NC}"

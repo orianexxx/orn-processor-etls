@@ -110,45 +110,6 @@ services:
       timeout: 5s
       retries: 3
 
-  # MinIO (S3-compatible storage) for development
-  minio:
-    image: minio/minio:latest
-    container_name: oriane-pipeline-minio
-    ports:
-      - "9000:9000"
-      - "9001:9001"
-    environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin123
-    volumes:
-      - minio_data:/data
-    deploy:
-      resources:
-        limits:
-          cpus: "0.50"
-          memory: "512M"
-      restart_policy:
-        condition: on-failure
-        delay: 5s
-        max_attempts: 3
-        window: 120s
-    networks:
-      - oriane-network
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "10m"
-        max-file: "3"
-    command: server /data --console-address ":9001"
-    profiles:
-      - app
-      - storage
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
-      interval: 15s
-      timeout: 5s
-      retries: 3
-
   # Monitoring with Prometheus
   prometheus:
     image: prom/prometheus:latest
@@ -239,8 +200,6 @@ services:
 # Named volumes for persistent data
 volumes:
   redis_data:
-    driver: local
-  minio_data:
     driver: local
   postgres_data:
     driver: local

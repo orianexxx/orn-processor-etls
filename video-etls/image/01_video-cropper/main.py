@@ -15,12 +15,8 @@ import traceback
 from pathlib import Path
 from typing import Dict, Any, Optional, Tuple
 
-# Add project root to path
 project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
-# Resolve utils/py path for both Docker and local development
-# In Docker: /app/utils/py
-# Locally in this repo: ../../utils/py relative to this project_root
 candidate_utils_paths = [
     project_root / "utils" / "py",
     project_root.parent / "utils" / "py",
@@ -32,7 +28,7 @@ for _p in candidate_utils_paths:
         break
 
 from config.config import ServiceConfig
-from src.core.border_crop import BorderCropProcessor
+from src.border_crop import BorderCropProcessor
 from clients.rabbitmq_client import create_client as create_mq_client
 from clients.s3_client import S3Client
 
@@ -43,7 +39,7 @@ SERVICE_ID = "video-cropper"
 SERVICE_VERSION = "1.0.0"
 
 # Valid platforms and code patterns for S3 path validation
-VALID_PLATFORMS = {"youtube", "vimeo", "instagram", "tiktok", "facebook", "twitter", "custom"}
+VALID_PLATFORMS = {"youtube", "vimeo", "instagram", "tiktok", "facebook", "twitter", "oriane"}
 CODE_PATTERN = re.compile(r'^[a-zA-Z0-9_-]+$')  # Alphanumeric, underscore, and hyphen only
 MAX_CODE_LENGTH = 100  # Maximum length for code value
 
@@ -416,7 +412,7 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
         temp_dir = None
         
         try:
-            # Parse input S3 key to extract platform and code
+             # Parse input S3 key to extract platform and code
             # If overrides are provided in message, use them; otherwise parse from path
             if platform_override and code_override:
                 try:
@@ -438,7 +434,14 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
                     raise
             else:
                 try:
-                    platform, code = parse_s3_input_path(input_s3_key)
+                    # Accept both legacy <platform>/<code>/video.mp4 and canonical
+                    # videos/raw/<platform>/<code>/<code>.mp4
+                    s3_key_norm = input_s3_key.strip('/')
+                    parts = s3_key_norm.split('/')
+                    if len(parts) >= 5 and parts[0] == 'videos' and parts[1] == 'raw':
+                        platform, code = validate_platform_code(parts[2], parts[3])
+                    else:
+                        platform, code = parse_s3_input_path(input_s3_key)
                     logger.info(
                         "Parsed platform/code from S3 path",
                         video_id=video_id,
@@ -455,7 +458,9 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
                     )
                     raise
             
-            # Build output S3 key with new structure
+            # Normalize canonical input path and build output S3 key
+            # Definitive input location (as requested): <platform>/<code>/video.mp4
+            input_download_key = f"{platform}/{code}/video.mp4"
             output_s3_key = build_s3_output_path(platform, code, "video.mp4")
             logger.info(
                 "Generated output S3 key",
@@ -473,31 +478,75 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
             logger.info(
                 "Downloading video from S3",
                 video_id=video_id,
-                s3_key=input_s3_key,
+                s3_key=input_download_key,
                 local_path=str(local_path)
             )
             
             s3_download_client.download_file(
                 bucket=input_bucket,
-                key=input_s3_key,
+                key=input_download_key,
                 local_path=str(local_path)
             )
             
             logger.info("Download completed", video_id=video_id, file_size=local_path.stat().st_size)
             
-            # Process video
-            output_dir = temp_path / "output"
-            output_dir.mkdir(parents=True, exist_ok=True)
-            
-            result = process_single_video(
-                processor,
-                local_path,
-                output_dir,
-                s3_upload_client,
-                upload_key=output_s3_key,
-                logger=logger,
-                video_id=video_id,
-            )
+            # Optionally bypass cropping: directly upload original video
+            bypass = os.getenv("ORN_BYPASS_CROP", "").lower() in ("1", "true", "yes")
+            if bypass:
+                logger.info(
+                    "Bypassing crop: uploading original",
+                    video_id=video_id,
+                    s3_key=output_s3_key,
+                )
+                # Prefer server-side copy to avoid any local transcode or re-mux
+                target_bucket = getattr(s3_upload_client, "bucket_name", None) or output_bucket
+                try:
+                    # Use server-side copy when source and destination are both S3
+                    s3_upload_client.copy_object(
+                        src_bucket=input_bucket,
+                        src_key=input_download_key,
+                        dest_bucket=target_bucket,
+                        dest_key=output_s3_key,
+                    )
+                    # Log object metadata to verify sizes and ETags
+                    src_meta = s3_download_client.head_object(input_bucket, input_download_key) or {}
+                    dst_meta = s3_upload_client.head_object(target_bucket, output_s3_key) or {}
+                    logger.info(
+                        "S3 copy metadata",
+                        video_id=video_id,
+                        src_size=src_meta.get("ContentLength"),
+                        src_etag=src_meta.get("ETag"),
+                        dst_size=dst_meta.get("ContentLength"),
+                        dst_etag=dst_meta.get("ETag"),
+                    )
+                except Exception:
+                    # Fallback: upload local file as-is (no ffmpeg involved)
+                    s3_upload_client.upload_file(
+                        local_path=str(local_path),
+                        bucket=target_bucket,
+                        key=output_s3_key,
+                    )
+                result = {
+                    "input": str(local_path),
+                    "status": "success",
+                    "output": str(local_path),
+                    "s3_key": output_s3_key,
+                    "error": None,
+                }
+            else:
+                # Process video via cropper
+                output_dir = temp_path / "output"
+                output_dir.mkdir(parents=True, exist_ok=True)
+                
+                result = process_single_video(
+                    processor,
+                    local_path,
+                    output_dir,
+                    s3_upload_client,
+                    upload_key=output_s3_key,
+                    logger=logger,
+                    video_id=video_id,
+                )
             
             # Log result
             if result["status"] == "success" and result["s3_key"]:
