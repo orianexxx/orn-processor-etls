@@ -6,16 +6,16 @@ environment variables and .env files.
 Usage:
     # Import and use the new AppConfig
     from config import AppConfig, get_config
-    
+
     # Get configuration (loads from .env automatically)
     config = get_config()
     print(config.input_path)
     print(config.output_path)
-    
+
     # Or load from a specific .env file
     from config import load_config
     config = load_config(Path('/path/to/.env'))
-    
+
     # For backward compatibility, ServiceConfig is still available
     from config import ServiceConfig
     config = ServiceConfig.from_env()
@@ -24,7 +24,7 @@ Environment Variables:
     Required:
         INPUT_PATH: Path to input video file
         OUTPUT_PATH: Path to output video file
-    
+
     Optional (with defaults):
         TMP_DIR: Temporary directory (default: /tmp)
         CROP_TMP_DIR: Crop temporary directory (default: mirrors TMP_DIR)
@@ -61,7 +61,7 @@ class AppConfig:
     # Required paths
     input_path: Path
     output_path: Path
-    
+
     # Temporary directories
     tmp_dir: Path
     crop_tmp_dir: Path
@@ -94,31 +94,31 @@ class AppConfig:
     rabbitmq_username: str = "guest"
     rabbitmq_password: str = "guest"
     rabbitmq_queue: str = "video-processing"
-    
+
     # Pod lifecycle control
     job_message_limit: int = 100
-    
+
     # DLQ settings
     dlq_enabled: bool = True
     dlq_queue_name: str = "video-processing-dlq"
-    
+
     # Retry settings
     max_retries: int = 3
     retry_backoff_base: int = 60  # Base retry backoff in seconds
-    
+
     # Health check settings
     health_check_port: int = 8080
-    
+
     # Monitoring settings
     metrics_enabled: bool = True
-    
+
     # Logging settings
     log_level: str = "INFO"
 
     @classmethod
     def from_env(cls, env_file: Optional[Path] = None) -> "AppConfig":
         """Load configuration from environment variables.
-        
+
         Args:
             env_file: Optional .env file path to load. If not provided,
                      will try default location then current directory.
@@ -137,7 +137,7 @@ class AppConfig:
         for var in REQUIRED_VARS:
             if not os.getenv(var):
                 missing_vars.append(var)
-        
+
         if missing_vars:
             print(f"Error: Missing required environment variables: {', '.join(missing_vars)}")
             print(f"Please set these variables in your .env file or environment.")
@@ -145,7 +145,7 @@ class AppConfig:
 
         # Get TMP_DIR with default
         tmp_dir = os.getenv("TMP_DIR", "/tmp")
-        
+
         # Resolve endpoint URL supporting multiple env aliases
         _s3_endpoint = (
             os.getenv("S3_ENDPOINT_URL")
@@ -194,18 +194,18 @@ class AppConfig:
 
     def validate(self) -> None:
         """Validate configuration settings.
-        
+
         Raises:
             ValueError: If configuration is invalid
         """
         errors = []
-        
+
         # Validate paths
         if not self.input_path:
             errors.append("input_path cannot be empty")
         if not self.output_path:
             errors.append("output_path cannot be empty")
-        
+
         # Validate numeric ranges
         if self.crop_clip_secs <= 0:
             errors.append("crop_clip_secs must be positive")
@@ -225,12 +225,12 @@ class AppConfig:
             errors.append("retry_backoff_base must be positive")
         if self.health_check_port <= 0 or self.health_check_port > 65535:
             errors.append("health_check_port must be between 1 and 65535")
-        
+
         # Validate string values
         valid_log_levels = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
         if self.log_level.upper() not in valid_log_levels:
             errors.append(f"log_level must be one of {valid_log_levels}")
-        
+
         if errors:
             raise ValueError(f"Configuration validation failed:\n  - " + "\n  - ".join(errors))
 
@@ -238,7 +238,7 @@ class AppConfig:
 # ServiceConfig class for backward compatibility
 class ServiceConfig:
     """Configuration for the video cropper service (backward compatibility).
-    
+
     This class maintains backward compatibility with existing code that uses
     the old ServiceConfig interface.
     """
@@ -263,6 +263,8 @@ class ServiceConfig:
         aws_secret_access_key: Optional[str] = None,
         rabbitmq_host: str = "localhost",
         rabbitmq_port: int = 5672,
+        rabbitmq_vhost: str = "/",
+        rabbitmq_protocol: str = "amqp",
         rabbitmq_username: str = "guest",
         rabbitmq_password: str = "guest",
         rabbitmq_queue: str = "video-processing",
@@ -276,7 +278,7 @@ class ServiceConfig:
         log_level: str = "INFO",
     ):
         """Initialize service configuration.
-        
+
         Args:
             tmp_dir: Temporary directory for processing
             crop_clip_secs: Seconds to analyze for crop detection
@@ -314,6 +316,8 @@ class ServiceConfig:
         self.aws_secret_access_key = aws_secret_access_key
         self.rabbitmq_host = rabbitmq_host
         self.rabbitmq_port = rabbitmq_port
+        self.rabbitmq_vhost = rabbitmq_vhost
+        self.rabbitmq_protocol = rabbitmq_protocol
         self.rabbitmq_username = rabbitmq_username
         self.rabbitmq_password = rabbitmq_password
         self.rabbitmq_queue = rabbitmq_queue
@@ -325,7 +329,7 @@ class ServiceConfig:
         self.health_check_port = health_check_port
         self.metrics_enabled = metrics_enabled
         self.log_level = log_level
-        
+
         # Add RabbitMQ DLQ specific attributes
         self.rabbitmq_enable_dlq = dlq_enabled
         self.rabbitmq_dlq_name = dlq_queue_name
@@ -339,10 +343,10 @@ class ServiceConfig:
     @classmethod
     def from_env(cls, env_file: Optional[Path] = None) -> "ServiceConfig":
         """Load configuration from environment variables.
-        
+
         Args:
             env_file: Optional .env file path to load
-            
+
         Returns:
             ServiceConfig instance
         """
@@ -394,7 +398,7 @@ class ServiceConfig:
         # Fallback to old environment variables for backward compatibility
         # Get TMP_DIR with default
         tmp_dir = os.getenv("TMP_DIR", "/tmp")
-        
+
         # Resolve endpoint URL supporting multiple env aliases
         _s3_endpoint = (
             os.getenv("S3_ENDPOINT_URL")
@@ -422,6 +426,8 @@ class ServiceConfig:
             aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
             rabbitmq_host=os.getenv("RABBITMQ_HOST", "localhost"),
             rabbitmq_port=int(os.getenv("RABBITMQ_PORT", "5672")),
+            rabbitmq_vhost=os.getenv("RABBITMQ_VHOST", "/"),
+            rabbitmq_protocol=os.getenv("RABBITMQ_PROTOCOL", "amqp"),
             rabbitmq_username=os.getenv("RABBITMQ_USERNAME", "guest"),
             rabbitmq_password=os.getenv("RABBITMQ_PASSWORD", "guest"),
             rabbitmq_queue=os.getenv("RABBITMQ_QUEUE", "video-processing"),
@@ -437,7 +443,7 @@ class ServiceConfig:
 
     def validate(self) -> None:
         """Validate configuration settings.
-        
+
         Raises:
             ValueError: If configuration is invalid
         """
@@ -455,10 +461,10 @@ _app_config: Optional[AppConfig] = None
 
 def get_config() -> AppConfig:
     """Get the application configuration.
-    
+
     Returns:
         AppConfig instance with validated configuration
-    
+
     Raises:
         SystemExit: If required environment variables are missing
         ValueError: If configuration validation fails
@@ -472,13 +478,13 @@ def get_config() -> AppConfig:
 
 def load_config(env_file: Optional[Path] = None) -> AppConfig:
     """Load and validate configuration from environment.
-    
+
     Args:
         env_file: Optional .env file path to load
-    
+
     Returns:
         AppConfig instance with validated configuration
-    
+
     Raises:
         SystemExit: If required environment variables are missing
         ValueError: If configuration validation fails
