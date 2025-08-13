@@ -394,8 +394,19 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
                     )
                     raise
 
-            # Normalize canonical input path and build output S3 key
+            # Resolve actual source key (canonical or legacy) and build output S3 key
+            # If producer sent canonical path (videos/raw/<platform>/<code>/<code>.mp4),
+            # use it directly; otherwise, fall back to legacy <platform>/<code>/video.mp4
+            try:
+                s3_key_norm_dl = (input_s3_key or "").strip('/')
+                parts_dl = s3_key_norm_dl.split('/') if s3_key_norm_dl else []
+                if len(parts_dl) >= 5 and parts_dl[0] == 'videos' and parts_dl[1] == 'raw':
+                    input_download_key = s3_key_norm_dl
+                else:
+                    input_download_key = f"{platform}/{code}/video.mp4"
+            except Exception:
             input_download_key = f"{platform}/{code}/video.mp4"
+
             output_s3_key = build_s3_output_path(platform, code, "video.mp4")
             logger.info(
                 "Generated output S3 key",

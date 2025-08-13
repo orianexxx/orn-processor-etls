@@ -155,39 +155,9 @@ class RabbitMQClient:
             self.connection = pika.BlockingConnection(parameters)
             self.channel = self.connection.channel()
             
-            # Setup DLQ infrastructure if enabled. If setup fails due to
-            # permissions (e.g., cannot declare queues), continue without
-            # DLQ to allow the service to connect and operate.
-            if self.enable_dlq:
-                try:
-                    self._setup_dlq_infrastructure()
-                except Exception as setup_error:
-                    logger.warning(
-                        "DLQ setup failed; continuing without DLQ: %s", setup_error
-                    )
-                    # Disable DLQ features for this client instance
-                    self.enable_dlq = False
-                    # If broker closed the channel on error, reopen a fresh channel
-                    try:
-                        if self.connection and not self.connection.is_closed:
-                            self.channel = self.connection.channel()
-                    except Exception:
-                        pass
-            
-            # Declare main queue with DLQ settings if enabled
-            queue_args = {}
-            if self.enable_dlq:
-                # Use default exchange by omitting x-dead-letter-exchange or setting to ""
-                queue_args = {
-                    "x-dead-letter-exchange": self.dlq_exchange,
-                    "x-dead-letter-routing-key": self.dlq_routing_key,
-                }
-            
-            self.channel.queue_declare(
-                queue=self.queue_name,
-                durable=True,
-                arguments=queue_args
-            )
+            # Do not declare or passively check any queues here to avoid requiring
+            # 'configure' permission. Infrastructure must pre-create queues.
+            # We connect and defer errors to the first consume/publish action.
             
             logger.info(f"Connected to RabbitMQ at {self.host}:{self.port}")
             if self.enable_dlq:
@@ -199,47 +169,15 @@ class RabbitMQClient:
             return False
 
     def _setup_dlq_infrastructure(self) -> None:
-        """Setup DLQ exchanges, queues and bindings."""
-        if not self.channel:
-            return
+        """No-op DLQ setup.
         
-        try:
-            # Default-exchange-mode: no exchange declares required
-            
-            # Ensure DLQ queue exists without requiring configure perms
-            self.channel.queue_declare(
-                queue=self.dlq_name,
-                passive=True,
-            )
-            
-            # Declare retry queue only if retries are enabled
-            if self.max_retries > 0:
-                # Ensure retry queue exists (passive check only)
-                self.channel.queue_declare(
-                    queue=self.retry_queue_name,
-                    passive=True,
-                )
-            
-            # Declare permanent DLQ only when retries are enabled
-            if self.max_retries > 0:
-                # Ensure permanent DLQ exists (passive check only)
-                self.channel.queue_declare(
-                    queue=self.permanent_dlq_name,
-                    passive=True,
-                )
-            
-            # Default exchange routes directly by queue name; no bindings needed
-            
-            logger.info("DLQ infrastructure setup completed")
-            
-        except Exception as e:
-            # Do not fail the connection on topology permissions; disable DLQ gracefully
-            logger.warning(
-                "DLQ infrastructure setup failed; disabling DLQ for this run: %s", e
-            )
-            self.enable_dlq = False
-            # Channel might be closed by broker on error; caller will reopen if needed
-            return
+        To avoid requiring 'configure' permission in production, we do not declare
+        any queues or exchanges here. DLQ queues are assumed to be pre-provisioned
+        by infrastructure. If they are missing, DLQ send operations will still
+        succeed at publish time (default exchange) but messages may be dropped if
+        the target queue does not exist.
+        """
+        return
 
     def calculate_exponential_backoff(self, retry_count: int) -> int:
         """Calculate exponential backoff time based on retry count.
@@ -573,8 +511,12 @@ class RabbitMQClient:
                     self.channel.cancel()
             except Exception:
                 pass
+            # Re-raise to allow callers to handle KeyboardInterrupt semantics
+            raise
         except Exception as e:
             logger.error(f"Error in message consumption: {e}")
+            # Re-raise so callers can fail the process (non-zero exit)
+            raise
 
     def close(self) -> None:
         """Close the RabbitMQ connection."""

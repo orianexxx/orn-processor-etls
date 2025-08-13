@@ -19,7 +19,7 @@ from config.config import ServiceConfig
 from src.scene_frame import SceneFrameProcessor
 from src.deduplication import DeduplicationProcessor
 from clients.rabbitmq_client import create_client as create_mq_client
-from clients.s3_client import S3Client
+from clients.s3_client import S3Client, S3FileNotFoundError
 from logging_utils import StructuredLogger as CommonStructuredLogger
 from s3_paths import validate_platform_code
 
@@ -103,10 +103,11 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
         username=config.rabbitmq_username,
         password=config.rabbitmq_password,
         queue_name=config.rabbitmq_queue,
-        enable_dlq=config.rabbitmq_enable_dlq,
+        # Disable DLQ for this ETL to avoid losing messages when DLQ infra is not provisioned
+        enable_dlq=False,
         dlq_name=config.rabbitmq_dlq_name,
         dlq_exchange=config.rabbitmq_dlq_exchange,
-        max_retries=config.rabbitmq_max_retries,
+        max_retries=0,
         retry_ttl_base=config.rabbitmq_retry_ttl_base,
         retry_ttl_multiplier=config.rabbitmq_retry_ttl_multiplier,
         retry_ttl_max=config.rabbitmq_retry_ttl_max,
@@ -149,11 +150,36 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
     def handle_message(message: Any) -> None:
         nonlocal messages_processed
 
-        # Normalize to dict
+        # Support both single-dict and batch (list of dicts)
+        if isinstance(message, list):
+            logger.info("Batch message received", batch_size=len(message))
+            for item in message:
+                try:
+                    handle_message(item)
+                except Exception as e:
+                    logger.error("Failed to process item in batch", error=str(e))
+                # Enforce message limit across batch items
+                if message_limit and messages_processed >= message_limit:
+                    raise KeyboardInterrupt("Message limit reached")
+            return
+
+        # Unwrap common wrappers that carry a list
+        if isinstance(message, dict):
+            for wrapper_key in ("items", "messages", "records", "batch"):
+                inner = message.get(wrapper_key)
+                if isinstance(inner, list):
+                    return handle_message(inner)
+
+        # Normalize string payloads
         if isinstance(message, str):
             try:
                 parsed = json.loads(message)
-                message = parsed if isinstance(parsed, dict) else {}
+                if isinstance(parsed, list):
+                    return handle_message(parsed)
+                if isinstance(parsed, dict):
+                    message = parsed
+                else:
+                    message = {}
             except Exception:
                 message = {}
 
@@ -192,7 +218,28 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
             messages_processed += 1
             return
 
-        download_key = f"{platform}/{code}/video.mp4"
+        # Prefer explicit cropped key if producer provided one; otherwise fall back
+        explicit_key = None
+        try:
+            explicit_key = message.get("cropped_s3_key") or message.get("input_s3_key") or message.get("s3_key")
+            if isinstance(explicit_key, str):
+                explicit_key = explicit_key.strip().lstrip('/') or None
+        except Exception:
+            explicit_key = None
+
+        default_key = f"{platform}/{code}/video.mp4"
+        alt_processed_key = f"videos/processed/{platform}/{code}/{code}_cropped.mp4"
+
+        # Build candidate keys to try in order
+        candidate_keys = []
+        if explicit_key:
+            candidate_keys.append(explicit_key)
+        candidate_keys.append(default_key)
+        candidate_keys.append(alt_processed_key)
+
+        # De-duplicate while preserving order
+        seen = set()
+        candidate_keys = [k for k in candidate_keys if not (k in seen or seen.add(k))]
 
         logger.info("Message received", video_id=video_id, job_id=job_id, platform=platform, code=code)
 
@@ -203,8 +250,29 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
             tdir = Path(temp_dir)
             local_path = tdir / f"{video_id}_video.mp4"
 
-            logger.info("Downloading video", key=download_key, local=str(local_path))
-            s3_download.download_file(bucket=config.s3_input_bucket, key=download_key, local_path=str(local_path))
+            # Try candidates until one succeeds
+            last_exc: Optional[Exception] = None
+            actual_key: Optional[str] = None
+            for cand in candidate_keys:
+                try:
+                    logger.info("Downloading video", key=cand, local=str(local_path))
+                    s3_download.download_file(bucket=config.s3_input_bucket, key=cand, local_path=str(local_path))
+                    actual_key = cand
+                    break
+                except S3FileNotFoundError as e:
+                    last_exc = e
+                    logger.warning("Source key not found, trying next", key=cand)
+                    continue
+                except Exception as e:
+                    last_exc = e
+                    logger.warning("Download attempt failed, trying next", key=cand, error=str(e))
+                    continue
+
+            if not actual_key:
+                # Re-raise the last exception if all candidates failed
+                if last_exc:
+                    raise last_exc
+                raise FileNotFoundError("No valid S3 key candidate could be downloaded")
 
             out_dir = tdir / "frames"
             out_dir.mkdir(parents=True, exist_ok=True)

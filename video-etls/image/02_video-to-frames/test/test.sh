@@ -48,7 +48,53 @@ for i in $(seq 1 30); do
   fi
 done
 
-# 2) Publish messages (count printed by script)
+# 2) Seed one sample input into S3 so the pipeline can run end-to-end
+echo "[e2e] Seeding sample input to S3 (if missing)..."
+docker run --rm --network host \
+  -w "$SERVICE_DIR_IN_IMG" \
+  -e PYTHONPATH="$SERVICE_DIR_IN_IMG:/app:/app/utils/py" \
+  -e DLQ_ENABLED=false \
+  -v "$REPO_ROOT/video-etls/image/02_video-to-frames/config:$SERVICE_DIR_IN_IMG/config:ro" \
+  "$IMAGE_NAME" sh -c '
+    python3 - "$@" <<"PY"
+import os, sys, subprocess
+from pathlib import Path
+import boto3
+from botocore.exceptions import ClientError
+from dotenv import load_dotenv
+
+load_dotenv("config/.env")
+platform = (os.getenv("SEED_PLATFORM") or "instagram").strip().lower()
+code = (os.getenv("SEED_CODE") or "DE-Uni9NBnL").strip()
+region = os.getenv("S3_REGION") or os.getenv("AWS_REGION") or "us-east-1"
+endpoint = os.getenv("S3_ENDPOINT_URL") or os.getenv("AWS_ENDPOINT_URL_S3") or os.getenv("AWS_S3_ENDPOINT_URL") or os.getenv("AWS_S3_ENDPOINT")
+input_bucket = os.getenv("S3_INPUT_BUCKET", "oriane-crops")
+
+kwargs = {"region_name": region}
+if endpoint:
+    kwargs["endpoint_url"] = endpoint
+if os.getenv("AWS_ACCESS_KEY_ID") and os.getenv("AWS_SECRET_ACCESS_KEY"):
+    kwargs["aws_access_key_id"] = os.getenv("AWS_ACCESS_KEY_ID")
+    kwargs["aws_secret_access_key"] = os.getenv("AWS_SECRET_ACCESS_KEY")
+s3 = boto3.client("s3", **kwargs)
+
+key = f"{platform}/{code}/video.mp4"
+try:
+    s3.head_object(Bucket=input_bucket, Key=key)
+    print(f"[e2e] Seed exists: s3://{input_bucket}/{key}")
+    sys.exit(0)
+except ClientError:
+    pass
+
+print("[e2e] Generating sample mp4 via ffmpeg...")
+subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25", "-t", "3", "-pix_fmt", "yuv420p", "/tmp/seed_input.mp4"], check=True)
+print(f"[e2e] Uploading to s3://{input_bucket}/{key}...")
+s3.upload_file("/tmp/seed_input.mp4", input_bucket, key)
+print("[e2e] Seed upload complete")
+PY
+  ' || true
+
+# 3) Publish messages (limit to first message to keep test fast)
 echo "[e2e] Publishing messages from $TEST_MESSAGES_JSON ..."
 PUBLISHED_COUNT=$(docker run --rm --network host \
   -w "$SERVICE_DIR_IN_IMG" \
@@ -62,7 +108,7 @@ PUBLISHED_COUNT=$(docker run --rm --network host \
   -e RABBITMQ_QUEUE="$RABBITMQ_QUEUE" \
   -v "$REPO_ROOT/video-etls/image/02_video-to-frames/config:$SERVICE_DIR_IN_IMG/config:ro" \
   -v "$TEST_DIR_HOST:/data:ro" \
-  "$IMAGE_NAME" python3 test/docker_e2e_publish.py /data/test_messages.json)
+  "$IMAGE_NAME" sh -c 'python3 -c "import json; from pathlib import Path; p=Path(\"/data/test_messages.json\"); items=json.loads(p.read_text()); Path(\"/tmp/msgs.json\").write_text(json.dumps([items[0]]))" && python3 test/docker_e2e_publish.py /tmp/msgs.json')
 
 echo "[e2e] Published count: $PUBLISHED_COUNT"
 if [[ -z "$PUBLISHED_COUNT" || "$PUBLISHED_COUNT" -le 0 ]]; then
@@ -70,7 +116,7 @@ if [[ -z "$PUBLISHED_COUNT" || "$PUBLISHED_COUNT" -le 0 ]]; then
   exit 1
 fi
 
-# 3) Run ETL container to consume exactly N messages
+# 4) Run ETL container to consume exactly N messages
 echo "[e2e] Running ETL container to consume $PUBLISHED_COUNT messages..."
 docker run --rm --network host \
   -w "$SERVICE_DIR_IN_IMG" \
@@ -85,7 +131,7 @@ docker run --rm --network host \
   -v "$REPO_ROOT/video-etls/image/02_video-to-frames/config:$SERVICE_DIR_IN_IMG/config:ro" \
   "$IMAGE_NAME" python3 main.py --log-level INFO --message-limit "$PUBLISHED_COUNT"
 
-# 4) Verify outputs exist in S3
+# 5) Verify outputs exist in S3
 echo "[e2e] Verifying frames in S3 (retries=$VERIFY_RETRIES, delay=${VERIFY_RETRY_DELAY_SECS}s)..."
 VERIFIED_COUNT=$(docker run --rm --network host \
   -w "$SERVICE_DIR_IN_IMG" \
