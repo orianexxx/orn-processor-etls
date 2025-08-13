@@ -1,116 +1,114 @@
-## Video Cropper ETL
+## 01 – Video Cropper ETL
 
-Message-driven service that downloads videos from S3, detects black borders with FFmpeg, crops them, and uploads results back to S3. It consumes messages from RabbitMQ. The container image bundles FFmpeg and runs `python3 src/main.py`.
+Message-driven ETL that downloads videos from S3, detects black borders with FFmpeg, crops them, and uploads results back to S3. It consumes messages from RabbitMQ. The container bundles FFmpeg and runs `python3 main.py`.
 
-### What’s currently used
+### Components
 
-- Entry point: `src/main.py`
-- Core processing: `src/core/border_crop.py`
-- Configuration loader: `config/config.py` (`ServiceConfig.from_env`)
-- Queue/S3 clients: `utils/py/clients/rabbitmq_client.py`, `utils/py/clients/s3_client.py`
-- Container: `Dockerfile` (Poetry is used to install deps)
+- Entry point: `main.py`
+- Core processing: `src/border_crop.py`
+- Service loop/orchestration: `src/service.py`
+- Config loader: `config/config.py` (`ServiceConfig.from_env` / `AppConfig.from_env`)
+- Shared clients: `video-etls/utils/py/clients/{rabbitmq_client.py,s3_client.py}`
+- Docker image: `Dockerfile` (Poetry export used to install deps)
 
-Other modules and large helper folders exist but are not required for running the service locally with Docker.
+### Prerequisites
 
-### Requirements
+- Docker and Docker Compose
+- AWS credentials with access to input/output buckets, or a compatible S3 endpoint
+- Optional: `config/.env` for overrides (see below)
 
-- Python 3.11+ (only if running without Docker; use Poetry)
-- FFmpeg (the Docker image installs it)
+### One-command docker E2E test
 
-### Minimal configuration (.env)
-
-Use `config/.env` for all configuration (copy from `config/.env.sample`):
+This builds the image, brings up RabbitMQ (via the repo compose), publishes sample messages, runs the ETL with a message limit, and verifies S3 outputs.
 
 ```
-# --- AWS Region ---
-AWS_REGION=us-east-1
+bash test/test.sh
+```
 
-# --- AWS Credentials (preferred by default) ---
-# Set static credentials to be used by the service. If set, AWS_PROFILE is ignored.
+Defaults used by the test:
+
+- Image tag: `orn-etl-video-cropper-py:latest`
+- RabbitMQ: `guest@127.0.0.1:5672` (started from `rabbit-mq/docker-compose.yml`)
+- S3: uses environment or `config/.env` if present. Output bucket defaults to `oriane-crops`.
+
+Environment overrides for the test (optional):
+
+```
+IMAGE_NAME=... RABBITMQ_HOST=... RABBITMQ_PORT=... RABBITMQ_QUEUE=... VERIFY_RETRIES=... bash test/test.sh
+```
+
+Note: You must provide valid AWS access (env vars or `config/.env`) and ensure objects for each input key exist in the input bucket for the verification step to pass.
+
+### Build the image manually
+
+Build from the repository root (recommended) so shared utils are available in the image:
+
+```
+docker build \
+  -t orn-etl-video-cropper-py:latest \
+  -f video-etls/image/01_video-cropper/Dockerfile \
+  --build-arg SERVICE_DIR=video-etls/image/01_video-cropper \
+  .
+```
+
+### Run the service container manually
+
+```
+docker run --rm --network host \
+  -w /app/video-etls/image/01_video-cropper \
+  -v $(pwd)/config:/app/video-etls/image/01_video-cropper/config:ro \
+  -e PYTHONPATH=/app/video-etls/image/01_video-cropper:/app:/app/utils/py \
+  orn-etl-video-cropper-py:latest \
+  python3 main.py --log-level INFO --message-limit 10
+```
+
+### Configuration (`config/.env`)
+
+Create `config/.env` with the variables you need. Common ones:
+
+```
+# AWS / S3
+AWS_REGION=us-east-1
 AWS_ACCESS_KEY_ID=
 AWS_SECRET_ACCESS_KEY=
+# Optional S3-compatible endpoint
+# S3_ENDPOINT_URL=http://minio.local:9000
 
-# --- Optional AWS Profile (ignored when keys above are set) ---
-# AWS_PROFILE=default
-
-# --- S3 Buckets ---
+# Buckets
 S3_INPUT_BUCKET=oriane-contents
 S3_OUTPUT_BUCKET=oriane-crops
 
-# --- S3 Endpoint ---
-# Leave unset for AWS. Only set for custom S3-compatible endpoints.
-# S3_ENDPOINT_URL=http://example-s3-compatible.local:9000
-
-# --- RabbitMQ ---
-RABBITMQ_HOST=localhost
+# RabbitMQ
+RABBITMQ_HOST=127.0.0.1
 RABBITMQ_PORT=5672
+RABBITMQ_VHOST=/
 RABBITMQ_USERNAME=guest
 RABBITMQ_PASSWORD=guest
-RABBITMQ_QUEUE=video-cropper
+RABBITMQ_QUEUE=video-processing
 
-# --- Logging ---
+# Crop parameters (FFmpeg)
+ORN_CROP_PROBES=5
+ORN_CROP_CLIP_SECS=5
+ORN_CROP_SAFE_MARGIN=4
+ORN_CROP_DETECT_ARGS=24:16:0
+ORN_CROP_ENCODER=libx264
+ORN_CROP_PRESET=medium
+ORN_CROP_TUNE=film
+ORN_CROP_CQ=23
+
+# Logging
 LOG_LEVEL=INFO
 ```
 
-### Quickstart (Docker)
+### S3 path rules
 
-1. Build the image
-
-```
-docker build -t video-cropper-etl:local .
-```
-
-2. Smoke test
-
-```
-docker run --rm video-cropper-etl:local --version
-```
-
-3. Run (requires RabbitMQ and S3 reachable via the env above)
-
-```
-docker run --rm --env-file config/.env video-cropper-etl:local
-```
-
-Notes:
-
-- This service expects messages on RabbitMQ and access to S3 buckets.
-- The existing `docker/docker-compose.yml` in `docker/` is not used by this service.
-
-### S3 path rules (enforced)
-
-- Input key format examples: `youtube/dQw4w9WgXcQ/video.mp4`, `instagram/reel_123/video.mp4`
+- Input: `<platform>/<code>/video.mp4` (legacy accepted as well; normalized internally)
 - Allowed platforms: `youtube`, `vimeo`, `instagram`, `tiktok`, `facebook`, `twitter`, `custom`
 - Codes must match `[a-zA-Z0-9_-]+` and be ≤ 100 chars
-- Output key format: `<platform>/<code>/video.mp4`
+- Output: `<platform>/<code>/video.mp4`
 
-### Quick validation
+### Notes
 
-Run the standalone validation to see examples of accepted/rejected paths:
-
-```
-poetry run python3 tests/test_s3_validation.py
-```
-
-### Project layout (essentials)
-
-```
-├── Dockerfile
-├── pyproject.toml
-├── config/
-│   └── config.py
-├── src/
-│   ├── main.py
-│   └── core/
-│       └── border_crop.py
-└── utils/
-    └── py/
-        └── clients/
-            ├── rabbitmq_client.py
-            └── s3_client.py
-```
-
-### FAQ
-
-- Do I need the extra Dockerfiles and the large compose under `docker/`? No, not for this service.
-- Do I need to install dependencies locally? No, use the Docker image. If you want local runs, use Poetry from `pyproject.toml`.
+- FFmpeg is included in the image.
+- The container runs with `--network host` in tests to simplify RabbitMQ connectivity.
+- `--message-limit` controls job-style termination; omit it to run continuously.
