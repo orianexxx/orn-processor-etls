@@ -1,6 +1,6 @@
 ### Queues and message contracts
 
-- **video-cropper-queue** (input → ETL 01)
+- **video-cropper** (input → ETL 01)
   - Message:
     ```json
     {
@@ -10,12 +10,12 @@
       "input_s3_key": "oriane-contents/<platform>/<code>/video.mp4"
     }
     ```
-- **video-to-frames-queue** (input → ETL 02)
+- **video-to-frames** (input → ETL 02)
   - Message (emitted by ETL 01 on success):
     ```json
     { "platform": "<platform>", "code": "<code>", "job_id": "<optional>" }
     ```
-- **frames-to-embeddings-queue** (input → ETL 03)
+- **frames-to-embeddings** (input → ETL 03)
   - Message (emitted by ETL 02 on success):
     ```json
     {
@@ -29,11 +29,11 @@
 
 ### Queue names (env)
 
-- ETL 01: `RABBITMQ_QUEUE=video-cropper-queue`
-- ETL 02: `RABBITMQ_QUEUE=video-to-frames-queue`
-- ETL 03: `RABBITMQ_QUEUE=frames-to-embeddings-queue`
-- DLQ names follow `<queue>.dlq` and `<queue>.failed` where applicable.
+- ETL 01: `RABBITMQ_QUEUE=video-cropper`
+- ETL 02: `RABBITMQ_QUEUE=video-to-frames`
+- ETL 03: `RABBITMQ_QUEUE=frames-to-embeddings`
+- DLQ names follow `<queue>.dlq` (and `<queue>.permanent-dlq` only if retries are enabled).
 
 ### Retry & DLQ
 
-- Each ETL config supports max retries and exponential backoff. See service `config.py` files per ETL for env vars (`MAX_RETRIES`, `RETRY_BACKOFF_*`).
+- App-level retries are disabled by default (`MAX_RETRIES=0`). If you enable retries, use the `<queue>.retry` queue with TTL to avoid hot-loop.

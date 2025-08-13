@@ -154,6 +154,9 @@ class AppConfig:
             or os.getenv("AWS_S3_ENDPOINT")
         )
 
+        # Derive queue name early to build consistent DLQ defaults
+        queue_name = os.getenv("RABBITMQ_QUEUE", "video-cropper")
+
         return cls(
             input_path=Path(os.getenv("INPUT_PATH")),
             output_path=Path(os.getenv("OUTPUT_PATH")),
@@ -181,11 +184,12 @@ class AppConfig:
             rabbitmq_port=int(os.getenv("RABBITMQ_PORT", "5672")),
             rabbitmq_username=os.getenv("RABBITMQ_USERNAME", "guest"),
             rabbitmq_password=os.getenv("RABBITMQ_PASSWORD", "guest"),
-            rabbitmq_queue=os.getenv("RABBITMQ_QUEUE", "video-processing"),
+            rabbitmq_queue=queue_name,
             job_message_limit=int(os.getenv("JOB_MESSAGE_LIMIT", "100")),
             dlq_enabled=os.getenv("DLQ_ENABLED", "true").lower() == "true",
-            dlq_queue_name=os.getenv("DLQ_QUEUE_NAME", "video-processing-dlq"),
-            max_retries=int(os.getenv("MAX_RETRIES", "3")),
+            dlq_queue_name=os.getenv("DLQ_QUEUE_NAME", f"{queue_name}.dlq"),
+            # Default to 0 (no app-level retries) to avoid hot-loop
+            max_retries=int(os.getenv("MAX_RETRIES", "0")),
             retry_backoff_base=int(os.getenv("RETRY_BACKOFF_BASE", "60")),
             health_check_port=int(os.getenv("HEALTH_CHECK_PORT", "8080")),
             metrics_enabled=os.getenv("METRICS_ENABLED", "true").lower() == "true",
@@ -333,7 +337,9 @@ class ServiceConfig:
         # Add RabbitMQ DLQ specific attributes
         self.rabbitmq_enable_dlq = dlq_enabled
         self.rabbitmq_dlq_name = dlq_queue_name
-        self.rabbitmq_dlq_exchange = f"{rabbitmq_queue}.dlx"
+        # Use default exchange for DLQ publishing (no explicit exchange)
+        self.rabbitmq_dlq_exchange = ""
+        # Default to 0 (no app-level retries) to avoid hot-loop; configurable via env
         self.rabbitmq_max_retries = max_retries
         self.rabbitmq_retry_ttl_base = retry_backoff_base * 1000  # Convert to milliseconds
         self.rabbitmq_retry_ttl_multiplier = 2
@@ -407,6 +413,9 @@ class ServiceConfig:
             or os.getenv("AWS_S3_ENDPOINT")
         )
 
+        # Derive queue name early to build consistent DLQ defaults
+        queue_name_fb = os.getenv("RABBITMQ_QUEUE", "video-cropper")
+
         return cls(
             tmp_dir=Path(os.getenv("CROP_TMP_DIR", tmp_dir)),
             crop_clip_secs=int(os.getenv("CROP_CLIP_SECS", os.getenv("ORN_CROP_CLIP_SECS", "10"))),
@@ -430,11 +439,12 @@ class ServiceConfig:
             rabbitmq_protocol=os.getenv("RABBITMQ_PROTOCOL", "amqp"),
             rabbitmq_username=os.getenv("RABBITMQ_USERNAME", "guest"),
             rabbitmq_password=os.getenv("RABBITMQ_PASSWORD", "guest"),
-            rabbitmq_queue=os.getenv("RABBITMQ_QUEUE", "video-processing"),
+            rabbitmq_queue=queue_name_fb,
             job_message_limit=int(os.getenv("JOB_MESSAGE_LIMIT", "100")),
             dlq_enabled=os.getenv("DLQ_ENABLED", "true").lower() == "true",
-            dlq_queue_name=os.getenv("DLQ_QUEUE_NAME", "video-processing-dlq"),
-            max_retries=int(os.getenv("MAX_RETRIES", "3")),
+            dlq_queue_name=os.getenv("DLQ_QUEUE_NAME", f"{queue_name_fb}.dlq"),
+            # Default to 0 (no app-level retries) to avoid hot-loop
+            max_retries=int(os.getenv("MAX_RETRIES", "0")),
             retry_backoff_base=int(os.getenv("RETRY_BACKOFF_BASE", "60")),
             health_check_port=int(os.getenv("HEALTH_CHECK_PORT", "8080")),
             metrics_enabled=os.getenv("METRICS_ENABLED", "true").lower() == "true",

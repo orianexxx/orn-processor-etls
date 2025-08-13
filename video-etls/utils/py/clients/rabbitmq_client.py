@@ -84,8 +84,10 @@ class RabbitMQClient:
         # DLQ configuration
         self.enable_dlq = enable_dlq
         self.dlq_name = dlq_name or f"{queue_name}.dlq"
-        self.dlq_exchange = dlq_exchange or "dlx"
-        self.dlq_routing_key = f"{self.dlq_name}.routing"
+        # Use default exchange for DLQ to avoid exchange declare permissions
+        self.dlq_exchange = ""
+        # Default exchange routes by queue name
+        self.dlq_routing_key = self.dlq_name
         self.max_retries = max_retries
         self.retry_ttl_base = retry_ttl_base
         self.retry_ttl_multiplier = retry_ttl_multiplier
@@ -94,7 +96,8 @@ class RabbitMQClient:
         
         # Retry queue configuration
         self.retry_queue_name = f"{queue_name}.retry"
-        self.retry_exchange = f"{self.exchange}.retry" if self.exchange else "retry"
+        # Publish to retry queue via default exchange to avoid exchange declares
+        self.retry_exchange = ""
         
         self.connection: Optional[pika.BlockingConnection] = None
         self.channel: Optional[pika.channel.Channel] = None
@@ -152,13 +155,29 @@ class RabbitMQClient:
             self.connection = pika.BlockingConnection(parameters)
             self.channel = self.connection.channel()
             
-            # Setup DLQ infrastructure if enabled
+            # Setup DLQ infrastructure if enabled. If setup fails due to
+            # permissions (e.g., cannot declare queues), continue without
+            # DLQ to allow the service to connect and operate.
             if self.enable_dlq:
-                self._setup_dlq_infrastructure()
+                try:
+                    self._setup_dlq_infrastructure()
+                except Exception as setup_error:
+                    logger.warning(
+                        "DLQ setup failed; continuing without DLQ: %s", setup_error
+                    )
+                    # Disable DLQ features for this client instance
+                    self.enable_dlq = False
+                    # If broker closed the channel on error, reopen a fresh channel
+                    try:
+                        if self.connection and not self.connection.is_closed:
+                            self.channel = self.connection.channel()
+                    except Exception:
+                        pass
             
             # Declare main queue with DLQ settings if enabled
             queue_args = {}
             if self.enable_dlq:
+                # Use default exchange by omitting x-dead-letter-exchange or setting to ""
                 queue_args = {
                     "x-dead-letter-exchange": self.dlq_exchange,
                     "x-dead-letter-routing-key": self.dlq_routing_key,
@@ -185,63 +204,42 @@ class RabbitMQClient:
             return
         
         try:
-            # Declare DLQ exchange
-            self.channel.exchange_declare(
-                exchange=self.dlq_exchange,
-                exchange_type="direct",
-                durable=True
-            )
+            # Default-exchange-mode: no exchange declares required
             
-            # Declare retry exchange
-            self.channel.exchange_declare(
-                exchange=self.retry_exchange,
-                exchange_type="direct",
-                durable=True
-            )
-            
-            # Declare DLQ queue
+            # Ensure DLQ queue exists without requiring configure perms
             self.channel.queue_declare(
                 queue=self.dlq_name,
-                durable=True
+                passive=True,
             )
             
-            # Declare retry queue with TTL and redirection back to main queue
-            retry_queue_args = {
-                "x-dead-letter-exchange": self.exchange,
-                "x-dead-letter-routing-key": self.routing_key,
-                "x-message-ttl": self.retry_ttl_base,  # Default TTL, can be overridden per message
-            }
-            self.channel.queue_declare(
-                queue=self.retry_queue_name,
-                durable=True,
-                arguments=retry_queue_args
-            )
+            # Declare retry queue only if retries are enabled
+            if self.max_retries > 0:
+                # Ensure retry queue exists (passive check only)
+                self.channel.queue_declare(
+                    queue=self.retry_queue_name,
+                    passive=True,
+                )
             
-            # Declare permanent DLQ for messages that exceed max retries
-            self.channel.queue_declare(
-                queue=self.permanent_dlq_name,
-                durable=True
-            )
+            # Declare permanent DLQ only when retries are enabled
+            if self.max_retries > 0:
+                # Ensure permanent DLQ exists (passive check only)
+                self.channel.queue_declare(
+                    queue=self.permanent_dlq_name,
+                    passive=True,
+                )
             
-            # Bind DLQ to DLQ exchange
-            self.channel.queue_bind(
-                queue=self.dlq_name,
-                exchange=self.dlq_exchange,
-                routing_key=self.dlq_routing_key
-            )
-            
-            # Bind retry queue to retry exchange
-            self.channel.queue_bind(
-                queue=self.retry_queue_name,
-                exchange=self.retry_exchange,
-                routing_key=self.retry_queue_name
-            )
+            # Default exchange routes directly by queue name; no bindings needed
             
             logger.info("DLQ infrastructure setup completed")
             
         except Exception as e:
-            logger.error(f"Failed to setup DLQ infrastructure: {e}")
-            raise
+            # Do not fail the connection on topology permissions; disable DLQ gracefully
+            logger.warning(
+                "DLQ infrastructure setup failed; disabling DLQ for this run: %s", e
+            )
+            self.enable_dlq = False
+            # Channel might be closed by broker on error; caller will reopen if needed
+            return
 
     def calculate_exponential_backoff(self, retry_count: int) -> int:
         """Calculate exponential backoff time based on retry count.
@@ -352,13 +350,28 @@ class RabbitMQClient:
                 expiration=str(retry_after_ms),  # Per-message TTL override
             )
             
-            # Send to retry queue
-            self.channel.basic_publish(
-                exchange=self.retry_exchange,
-                routing_key=self.retry_queue_name,
-                body=json.dumps(data),
-                properties=properties,
-            )
+            # Send to retry queue only when there are retries left
+            if self.max_retries > 0 and retry_count < self.max_retries:
+                self.channel.basic_publish(
+                    exchange=self.retry_exchange,
+                    routing_key=self.retry_queue_name,
+                    body=json.dumps(data),
+                    properties=properties,
+                )
+            else:
+                # If retries are disabled or exhausted, send directly to DLQ (or permanent DLQ when enabled)
+                target_queue = self.permanent_dlq_name if self.max_retries > 0 else self.dlq_name
+                properties = pika.BasicProperties(
+                    delivery_mode=2,
+                    content_type="application/json",
+                    timestamp=int(time.time()),
+                )
+                self.channel.basic_publish(
+                    exchange="",
+                    routing_key=target_queue,
+                    body=json.dumps(data),
+                    properties=properties,
+                )
             
             logger.info(
                 f"Message sent to DLQ for retry #{retry_count + 1} "

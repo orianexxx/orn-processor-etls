@@ -33,7 +33,7 @@ Resolution rules:
 
 ## Configuration
 
-All via `config/.env` (see `.env.sample`):
+All via `config/.env` (see `config/example.env` or `config/.env.sample`):
 
 - RABBITMQ_HOST, RABBITMQ_PORT, RABBITMQ_USERNAME, RABBITMQ_PASSWORD
 - RABBITMQ_QUEUE=video-to-frames
@@ -44,7 +44,7 @@ All via `config/.env` (see `.env.sample`):
 
 ## Running (Docker)
 
-- Copy `config/example.env` to `config/.env` and fill RabbitMQ + S3 settings
+- Copy `config/example.env` (or `.env.sample`) to `config/.env` and fill RabbitMQ + S3 settings
 - Build & run with compose:
   docker compose -f docker/docker-compose.yml up --build
 - Health check endpoint in container: GET http://localhost:8081/health

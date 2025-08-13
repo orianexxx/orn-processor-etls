@@ -65,6 +65,12 @@ class ServiceConfig:
     def from_env(cls) -> "ServiceConfig":
         tmp_dir = Path(os.getenv("TMP_DIR", "/tmp"))
 
+        # Derive queue name early to build consistent DLQ defaults
+        queue_name = os.getenv("RABBITMQ_QUEUE", "video-to-frames")
+        # Sanitize DLX env: avoid using shared 'dlx' which often lacks permissions
+        dlx_env = os.getenv("DLQ_EXCHANGE")
+        dlx_value = f"{queue_name}.dlx" if not dlx_env or dlx_env.strip().lower() == "dlx" else dlx_env
+
         return cls(
             tmp_dir=tmp_dir,
             # S3
@@ -78,16 +84,17 @@ class ServiceConfig:
             rabbitmq_port=int(os.getenv("RABBITMQ_PORT", "5672")),
             rabbitmq_username=os.getenv("RABBITMQ_USERNAME", "guest"),
             rabbitmq_password=os.getenv("RABBITMQ_PASSWORD", "guest"),
-            rabbitmq_queue=os.getenv("RABBITMQ_QUEUE", "video-to-frames"),
+            rabbitmq_queue=queue_name,
             rabbitmq_vhost=os.getenv("RABBITMQ_VHOST", "/"),
             rabbitmq_enable_dlq=cls._get_bool("DLQ_ENABLED", True),
-            rabbitmq_dlq_name=os.getenv("DLQ_QUEUE_NAME", "video-to-frames-queue.dlq"),
-            rabbitmq_dlq_exchange=os.getenv("DLQ_EXCHANGE", "dlx"),
-            rabbitmq_max_retries=int(os.getenv("MAX_RETRIES", "3")),
+            rabbitmq_dlq_name=os.getenv("DLQ_QUEUE_NAME", f"{queue_name}.dlq"),
+            rabbitmq_dlq_exchange=dlx_value,
+            # Set to 0 to disable app-level retries (recommended)
+            rabbitmq_max_retries=int(os.getenv("MAX_RETRIES", "0")),
             rabbitmq_retry_ttl_base=int(os.getenv("RETRY_BACKOFF_BASE", "60000")),
             rabbitmq_retry_ttl_multiplier=float(os.getenv("RETRY_BACKOFF_MULTIPLIER", "2.0")),
             rabbitmq_retry_ttl_max=int(os.getenv("RETRY_BACKOFF_MAX", "300000")),
-            rabbitmq_permanent_dlq_name=os.getenv("PERMANENT_DLQ_NAME", "video-to-frames-queue.failed"),
+            rabbitmq_permanent_dlq_name=os.getenv("PERMANENT_DLQ_NAME", f"{queue_name}.permanent-dlq"),
             # Processing
             min_frames=int(os.getenv("MIN_FRAMES", os.getenv("ORIANE_MIN_FRAMES", "5"))),
             scene_thresh=float(os.getenv("SCENE_THRESH", os.getenv("ORIANE_SCENE_THRESH", "0.12"))),
