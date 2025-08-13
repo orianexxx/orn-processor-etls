@@ -13,7 +13,6 @@ from typing import List, Dict, Any, Optional, Tuple
 import boto3
 from botocore.exceptions import ClientError
 
-# Local embedding processor (independent from .context)
 from .embedding_processor import EmbeddingProcessor, EmbeddingConfig
 
 logger = logging.getLogger(__name__)
@@ -56,6 +55,25 @@ class S3FramesDownloader:
                 break
         return keys
 
+    def list_frames_with_sizes(self, prefix: str) -> List[tuple[str, int]]:
+        items: List[tuple[str, int]] = []
+        continuation_token: Optional[str] = None
+        while True:
+            kwargs = {"Bucket": self.bucket, "Prefix": prefix}
+            if continuation_token:
+                kwargs["ContinuationToken"] = continuation_token
+            resp = self.s3.list_objects_v2(**kwargs)
+            for obj in resp.get("Contents", []) or []:
+                key = obj["Key"]
+                if key.lower().endswith((".jpg", ".jpeg", ".png")):
+                    size = int(obj.get("Size", 0) or 0)
+                    items.append((key, size))
+            if resp.get("IsTruncated"):
+                continuation_token = resp.get("NextContinuationToken")
+            else:
+                break
+        return items
+
     def download(self, key: str, local_path: Path) -> None:
         local_path.parent.mkdir(parents=True, exist_ok=True)
         self.s3.download_file(self.bucket, key, str(local_path))
@@ -64,8 +82,13 @@ class S3FramesDownloader:
 def build_frames_prefix(platform: str, code: str, frames_prefix: str | None, default_subdir: str) -> str:
     if frames_prefix:
         return frames_prefix.strip("/") + "/"
-    # Default: <platform>/<code>/<S3_FRAMES_PREFIX>/
-    return f"{platform}/{code}/{default_subdir.strip('/')}/"
+    # Default: <platform>/<code>/
+    # ETL 02 uploads to s3://oriane-frames/<platform>/<code>/<frame>_<sec>.png
+    # Keep compatibility if default_subdir provided (non-empty)
+    default_subdir = default_subdir.strip("/")
+    if default_subdir:
+        return f"{platform}/{code}/{default_subdir}/"
+    return f"{platform}/{code}/"
 
 
 def compute_embeddings(
@@ -128,8 +151,11 @@ def prepare_qdrant_points(
             except ValueError:
                 frame_second = None
 
-        # Deterministic UUID for frame based on video_id + frame details
-        point_id = str(uuid5(NAMESPACE_DNS, f"{video_id}_{path.name}"))
+        # Deterministic UUID for frame based on platform/code/frame_number/frame_second
+        # Ensures stable IDs across re-processing
+        fn = frame_number if frame_number is not None else idx
+        fs = f"{frame_second:.2f}" if frame_second is not None else "na"
+        point_id = str(uuid5(NAMESPACE_DNS, f"{platform}/{code}/{fn}/{fs}"))
         
         payload = {
             "id": point_id,

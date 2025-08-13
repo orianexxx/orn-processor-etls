@@ -18,19 +18,16 @@ from qdrant_client.http.models import Distance, VectorParams, PointStruct
 from qdrant_client.http.exceptions import UnexpectedResponse
 
 # ----------------------------------------------------------------------------
-# Load config from dedicated module (like ETL 01)
+
 from config.config import ServiceConfig
 
-# ----------------------------------------------------------------------------
-# Core imports (local only, no .context dependencies)
-from src.core.embedding_job import (
+from src.embedding_job import (
     S3FramesDownloader,
     build_frames_prefix,
     compute_embeddings,
     prepare_qdrant_points,
 )
-from src.core.json_storage import JsonStorage
-from src.services.health_server import HealthServer
+from src.json_storage import JsonStorage
 
 
 # ----------------------------------------------------------------------------
@@ -70,6 +67,8 @@ def upsert_points(client: QdrantClient, collection: str, points: List[Dict[str, 
 # ----------------------------------------------------------------------------
 
 def handle_message(cfg: ServiceConfig, storage: JsonStorage, body: bytes) -> None:
+    import time
+    from pathlib import Path as _Path
     data = json.loads(body.decode("utf-8"))
     platform = (data.get("platform") or "").strip()
     code = (data.get("code") or "").strip()
@@ -94,7 +93,9 @@ def handle_message(cfg: ServiceConfig, storage: JsonStorage, body: bytes) -> Non
         aws_secret_access_key=cfg.aws_secret_key,
     )
 
-    keys = downloader.list_frames(prefix)
+    frames_with_sizes = downloader.list_frames_with_sizes(prefix)
+    keys = [k for k, _ in frames_with_sizes]
+    size_by_key = {k: sz for k, sz in frames_with_sizes}
     if not keys:
         logging.warning("No frames found under prefix %s", prefix)
         return
@@ -126,15 +127,65 @@ def handle_message(cfg: ServiceConfig, storage: JsonStorage, body: bytes) -> Non
 
     # Prepare Qdrant points with video_id reference
     points = prepare_qdrant_points(video_id, platform, code, job_id, embeddings)
+    # Normalize payload path to S3 key (relative to frames_tmp_dir) and set created_at
+    created_ts = int(time.time())
+    for p in points:
+        try:
+            local_path = _Path(p["payload"]["path"]) if isinstance(p["payload"].get("path"), str) else None
+            if local_path:
+                rel = str(local_path.relative_to(cfg.frames_tmp_dir))
+                p["payload"]["path"] = rel
+        except Exception:
+            pass
+        p["payload"]["created_at"] = created_ts
     
     # Store frame metadata in JSON
     storage.add_frames(video_id, platform, code, points)
     logging.info(f"Stored {len(points)} frame entries in JSON storage")
     
-    # Upsert to Qdrant
+    # Upsert to Qdrant (also ensure watched_videos metadata exists)
     try:
         client = QdrantClient(url=cfg.qdrant_url, api_key=cfg.qdrant_api_key)
         ensure_collection(client, cfg.qdrant_collection, cfg.embedding_dimension)
+        ensure_collection(client, "watched_videos", 512)
+
+        # Aggregate video-level metadata
+        num_frames = len(points)
+        duration_seconds: Optional[float] = None
+        try:
+            secs = [p["payload"].get("frame_second") for p in points if p["payload"].get("frame_second") is not None]
+            if secs:
+                duration_seconds = float(max(secs))
+        except Exception:
+            duration_seconds = None
+        total_size_bytes = 0
+        try:
+            for p in points:
+                k = p["payload"].get("path")
+                if isinstance(k, str):
+                    total_size_bytes += int(size_by_key.get(k, 0))
+        except Exception:
+            pass
+
+        video_payload: Dict[str, Any] = {
+            "id": video_id,
+            "platform": platform,
+            "video_code": code,
+            "created_at": created_ts,
+            "number_of_frames": num_frames,
+            "duration_seconds": duration_seconds,
+            "size_bytes": total_size_bytes,
+        }
+        if job_id:
+            video_payload["job_id"] = job_id
+
+        zero_vec = [0.0] * 512
+        client.upsert(
+            collection_name="watched_videos",
+            points=[PointStruct(id=video_id, vector=zero_vec, payload=video_payload)],
+        )
+
+        # Upsert frame embeddings
         upsert_points(client, cfg.qdrant_collection, points)
         logging.info(f"Upserted {len(points)} frame embeddings to Qdrant for {platform}/{code}")
     except Exception as e:
@@ -169,10 +220,6 @@ def run_service() -> None:
             logging.info("Running on CPU (no GPU available)")
     else:
         logging.info(f"Device configured: {cfg.model_device}")
-
-    # Start health server
-    health = HealthServer(port=cfg.health_check_port)
-    health.start()
 
     credentials = pika.PlainCredentials(cfg.mq_user, cfg.mq_pass)
     params = pika.ConnectionParameters(host=cfg.mq_host, port=cfg.mq_port, credentials=credentials)

@@ -51,7 +51,7 @@ class ServiceConfig:
     log_level: str = "INFO"
 
     @classmethod
-    def from_env(cls, env_file: Optional[Path] = None) -> "ServiceConfig":
+    def from_env(cls, env_file: Optional[Path] = None) -> "ServiceConfig":
         # Load .env if exists
         chosen = env_file or DEFAULT_ENV_PATH
         if chosen.exists():
@@ -79,14 +79,14 @@ class ServiceConfig:
             frames_tmp_dir=frames_tmp_dir,
             aws_region=os.getenv("AWS_REGION", "us-east-1"),
             s3_frames_bucket=os.getenv("S3_FRAMES_BUCKET", "oriane-frames"),
-            s3_frames_subdir=os.getenv("S3_FRAMES_PREFIX", "frames"),
+            s3_frames_subdir=os.getenv("S3_FRAMES_PREFIX", ""),
             aws_access_key=os.getenv("AWS_ACCESS_KEY_ID"),
             aws_secret_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
             mq_host=os.getenv("RABBITMQ_HOST", os.getenv("RABBITMQ_DEFAULT_HOST", "localhost")),
             mq_port=int(os.getenv("RABBITMQ_PORT", "5672")),
             mq_user=os.getenv("RABBITMQ_USERNAME", os.getenv("RABBITMQ_DEFAULT_USER", "guest")),
             mq_pass=os.getenv("RABBITMQ_PASSWORD", os.getenv("RABBITMQ_DEFAULT_PASS", "guest")),
-            mq_queue=os.getenv("RABBITMQ_QUEUE", "frames-to-embeddings"),
+            mq_queue=os.getenv("RABBITMQ_QUEUE", "frames-to-embeddings-queue"),
             mq_vhost=os.getenv("RABBITMQ_VHOST", "/"),
             job_message_limit=int(os.getenv("JOB_MESSAGE_LIMIT", "100")),
             qdrant_url=os.getenv("QDRANT_URL", "http://localhost:6333"),

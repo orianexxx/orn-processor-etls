@@ -107,6 +107,12 @@ LOG_LEVEL=INFO
 - Codes must match `[a-zA-Z0-9_-]+` and be ≤ 100 chars
 - Output: `<platform>/<code>/video.mp4`
 
+### Test the image
+
+```
+bash test_image.sh
+```
+
 ### Notes
 
 - FFmpeg is included in the image.

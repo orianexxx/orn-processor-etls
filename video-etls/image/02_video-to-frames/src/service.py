@@ -1,129 +1,43 @@
-"""main.py – video-to-frames ETL service entry point
+"""service.py – Video-to-Frames service orchestration (02 ETL specific)
 
-Consumes messages from RabbitMQ, downloads cropped videos from S3
-(oriane-crops/<platform>/<code>/video.mp4), extracts frames, optionally
-deduplicates them, and uploads frames to S3 (oriane-frames/<platform>/<code>/...).
+Consumes messages with {platform, code}, downloads cropped video from S3 input
+bucket, extracts frames, optionally deduplicates, and uploads frames to S3
+output bucket. Reuses shared logging and S3 path validation utilities.
 """
 
 from __future__ import annotations
 
-import argparse
 import json
-import logging
 import os
-import re
 import sys
 import tempfile
 import traceback
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple, List
-
-# Add project root and shared clients to sys.path
-project_root = Path(__file__).parent
-sys.path.insert(0, str(project_root))
-
-# Prefer in-container clients at /app/clients
-clients_path = Path("/app/clients")
-if clients_path.exists():
-    sys.path.insert(0, str(clients_path))
-else:
-    # Fallback for local development: video-etls/utils/py
-    utils_path = project_root.parent.parent.parent / "utils" / "py"
-    if utils_path.exists():
-        sys.path.insert(0, str(utils_path))
+from typing import Any, Dict, List, Optional, Tuple
 
 from config.config import ServiceConfig
-from src.core.scene_frame_clean import SceneFrameProcessor
-from src.core.deduplication import DeduplicationProcessor
-from src.services.health_server import HealthServer
+from src.scene_frame import SceneFrameProcessor
+from src.deduplication import DeduplicationProcessor
+from clients.rabbitmq_client import create_client as create_mq_client
+from clients.s3_client import S3Client
+from logging_utils import StructuredLogger as CommonStructuredLogger
+from s3_paths import validate_platform_code
 
-# Import shared clients (RabbitMQ, S3)
-try:
-    from rabbitmq_client import create_client as create_mq_client  # type: ignore
-    from s3_client import S3Client  # type: ignore
-except ImportError:
-    # Secondary fallback with package-style import (dev mode)
-    from clients.rabbitmq_client import create_client as create_mq_client  # type: ignore
-    from clients.s3_client import S3Client  # type: ignore
 
 PLATFORM_ID = "oriane"
 SERVICE_ID = "video-to-frames"
 SERVICE_VERSION = "1.0.0"
 
-VALID_PLATFORMS = {"youtube", "vimeo", "instagram", "tiktok", "facebook", "twitter", "custom"}
-CODE_PATTERN = re.compile(r"^[a-zA-Z0-9_-]+$")
-MAX_CODE_LENGTH = 100
 
-
-class StructuredLogger:
-    def __init__(self, name: str, platform: str = PLATFORM_ID, service: str = SERVICE_ID):
-        self.logger = logging.getLogger(name)
-        self.platform = platform
-        self.service = service
-        self.version = SERVICE_VERSION
-
-    def _fmt(self, msg: str, **kw) -> str:
-        ctx = {"platform": self.platform, "service": self.service, "version": self.version, **kw}
-        ctx_str = " ".join([f"{k}={v}" for k, v in ctx.items() if v is not None])
-        return f"[{ctx_str}] {msg}"
-
-    def debug(self, msg: str, **kw):
-        self.logger.debug(self._fmt(msg, **kw))
-
-    def info(self, msg: str, **kw):
-        self.logger.info(self._fmt(msg, **kw))
-
-    def warning(self, msg: str, **kw):
-        self.logger.warning(self._fmt(msg, **kw))
-
-    def error(self, msg: str, **kw):
-        self.logger.error(self._fmt(msg, **kw))
-
-    def critical(self, msg: str, **kw):
-        self.logger.critical(self._fmt(msg, **kw))
-
-
-def sanitize_s3_key_component(component: str) -> str:
-    if ".." in component or "/" in component or "\\" in component:
-        raise ValueError("Invalid S3 key component: contains path traversal characters")
-    component = component.strip()
-    if not component:
-        raise ValueError("S3 key component cannot be empty")
-    return component
-
-
-def validate_platform_code(platform: str, code: str) -> Tuple[str, str]:
-    platform = platform.lower().strip()
-    if platform not in VALID_PLATFORMS:
-        raise ValueError(f"Invalid platform: {platform}")
-    code = code.strip()
-    if not code:
-        raise ValueError("Code cannot be empty")
-    if len(code) > MAX_CODE_LENGTH:
-        raise ValueError(f"Code too long: {len(code)}")
-    if not CODE_PATTERN.match(code):
-        raise ValueError("Invalid code format")
-    return sanitize_s3_key_component(platform), sanitize_s3_key_component(code)
-
-
-def parse_platform_code_from_input_key(s3_key: str) -> Tuple[str, str]:
-    s3_key = s3_key.strip("/")
-    parts = s3_key.split("/")
-    if len(parts) < 2:
-        raise ValueError(f"Invalid S3 input path format: {s3_key}")
-    platform = parts[0]
-    code = parts[1]
-    return validate_platform_code(platform, code)
+class StructuredLogger(CommonStructuredLogger):
+    def __init__(self, name: str):
+        super().__init__(name, platform=PLATFORM_ID, service=SERVICE_ID, version=SERVICE_VERSION)
 
 
 def build_frame_key(platform: str, code: str, seq: int, ts: float) -> str:
-    platform, code = validate_platform_code(platform, code)
+    platform_s, code_s = validate_platform_code(platform, code)
     filename = f"{seq}_{ts:.2f}.png"
-    return f"{platform}/{code}/{filename}"
-
-
-def setup_logging(level: str = "INFO") -> None:
-    logging.basicConfig(level=getattr(logging, level.upper()), format="%(asctime)s - %(name)s - %(levelname)s - %(message)s", datefmt="%Y-%m-%d %H:%M:%S")
+    return f"{platform_s}/{code_s}/{filename}"
 
 
 def process_video(
@@ -136,6 +50,7 @@ def process_video(
     code: str,
     logger: StructuredLogger,
     video_id: str,
+    output_bucket: str,
 ) -> Dict[str, Any]:
     result: Dict[str, Any] = {"input": str(input_path), "status": "failed", "frames": [], "error": None}
 
@@ -147,13 +62,12 @@ def process_video(
         uploaded: List[str] = []
         seq = 1
         for frame_path in sorted(frames):
-            # Extract timestamp from filename suffix
             try:
                 ts = float(frame_path.stem.split("_")[1])
             except Exception:
                 ts = 0.0
             key = build_frame_key(platform, code, seq, ts)
-            s3_upload.upload_file(local_path=str(frame_path), bucket=config.s3_output_bucket, key=key)
+            s3_upload.upload_file(local_path=str(frame_path), bucket=output_bucket, key=key)
             uploaded.append(key)
             seq += 1
         result["frames"] = uploaded
@@ -163,7 +77,6 @@ def process_video(
         result["error"] = str(e)
         logger.error("Frame processing failed", video_id=video_id, error=str(e), traceback=traceback.format_exc())
     finally:
-        # Cleanup frame files
         for p in output_dir.glob("*.png"):
             try:
                 p.unlink()
@@ -176,10 +89,6 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
     logger = StructuredLogger("video-to-frames")
     logger.info("Initializing video-to-frames service", message_limit=message_limit)
 
-    # Start health server (lightweight)
-    health = HealthServer(port=config.health_check_port)
-    health.start()
-
     processor = SceneFrameProcessor(config)
     if not processor.is_available():
         logger.critical("ffmpeg not available")
@@ -188,6 +97,8 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
 
     mq_client = create_mq_client(
         host=config.rabbitmq_host,
+        protocol=getattr(config, "rabbitmq_protocol", None),
+        virtual_host=getattr(config, "rabbitmq_vhost", "/"),
         port=config.rabbitmq_port,
         username=config.rabbitmq_username,
         password=config.rabbitmq_password,
@@ -200,7 +111,6 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
         retry_ttl_multiplier=config.rabbitmq_retry_ttl_multiplier,
         retry_ttl_max=config.rabbitmq_retry_ttl_max,
         permanent_dlq_name=config.rabbitmq_permanent_dlq_name,
-        virtual_host=getattr(config, "rabbitmq_vhost", "/"),
     )
 
     # S3 clients
@@ -208,24 +118,26 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
         s3_download = S3Client(
             bucket_name=config.s3_input_bucket,
             region=config.s3_region,
+            endpoint_url=getattr(config, "s3_endpoint_url", None),
             access_key=getattr(config, "aws_access_key_id", None),
             secret_key=getattr(config, "aws_secret_access_key", None),
         )
         logger.info("Connected to S3", bucket=config.s3_input_bucket, purpose="downloads")
     except Exception as e:
-        logger.critical("Failed to connect to S3 oriane-crops", error=str(e))
+        logger.critical("Failed to connect to S3 input bucket", error=str(e))
         sys.exit(1)
 
     try:
         s3_upload = S3Client(
             bucket_name=config.s3_output_bucket,
             region=config.s3_region,
+            endpoint_url=getattr(config, "s3_endpoint_url", None),
             access_key=getattr(config, "aws_access_key_id", None),
             secret_key=getattr(config, "aws_secret_access_key", None),
         )
         logger.info("Connected to S3", bucket=config.s3_output_bucket, purpose="uploads")
     except Exception as e:
-        logger.critical("Failed to connect to S3 oriane-frames", error=str(e))
+        logger.critical("Failed to connect to S3 output bucket", error=str(e))
         sys.exit(1)
 
     if not mq_client.connect():
@@ -234,20 +146,52 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
 
     messages_processed = 0
 
-    def handle_message(message: Dict[str, Any]) -> None:
+    def handle_message(message: Any) -> None:
         nonlocal messages_processed
-        video_id = message.get("video_id", "unknown")
-        job_id = message.get("job_id")
 
-        # Expect simple message: { platform, code }
+        # Normalize to dict
+        if isinstance(message, str):
+            try:
+                parsed = json.loads(message)
+                message = parsed if isinstance(parsed, dict) else {}
+            except Exception:
+                message = {}
+
+        if not isinstance(message, dict):
+            logger.error("Invalid message type", type=str(type(message)))
+            return
+
+        video_id = message.get("video_id", message.get("code", "unknown"))
+        job_id = message.get("job_id")
         platform = message.get("platform")
         code = message.get("code")
+
         if not platform or not code:
-            raise ValueError("Invalid message: expected { platform, code }")
+            logger.error("Invalid message: expected { platform, code }", video_id=video_id)
+            if config.rabbitmq_enable_dlq:
+                mq_client.send_to_dlq(
+                    data=message,
+                    failure_reason="Missing platform/code",
+                    retry_count=config.rabbitmq_max_retries,
+                    original_error="Invalid message format",
+                )
+            messages_processed += 1
+            return
 
-        platform, code = validate_platform_code(platform, code)
+        try:
+            platform, code = validate_platform_code(platform, code)
+        except Exception as e:
+            logger.error("Invalid platform/code", video_id=video_id, error=str(e))
+            if config.rabbitmq_enable_dlq:
+                mq_client.send_to_dlq(
+                    data=message,
+                    failure_reason="Invalid platform/code",
+                    retry_count=config.rabbitmq_max_retries,
+                    original_error=str(e),
+                )
+            messages_processed += 1
+            return
 
-        # Build input key in crops bucket
         download_key = f"{platform}/{code}/video.mp4"
 
         logger.info("Message received", video_id=video_id, job_id=job_id, platform=platform, code=code)
@@ -275,11 +219,16 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
                 code,
                 logger,
                 video_id,
+                config.s3_output_bucket,
             )
 
             if res["status"] != "success":
                 raise RuntimeError(res.get("error") or "Unknown frame processing error")
 
+        except Exception as e:
+            logger.error("Failed to process message", video_id=video_id, error=str(e), traceback=traceback.format_exc())
+            # On failure, let DLQ policy handle via consumer retry (already acked in client)
+            raise
         finally:
             try:
                 if local_path and local_path.exists():
@@ -298,27 +247,17 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
             raise KeyboardInterrupt("Message limit reached")
 
     try:
-        logger.info("Starting consumption", queue=config.rabbitmq_queue)
+        logger.info("Starting message consumption", queue=config.rabbitmq_queue)
         mq_client.consume_messages(handle_message)
     except KeyboardInterrupt as e:
         if "Message limit reached" in str(e):
-            logger.info("Job completed", processed=messages_processed)
+            logger.info("Job completed successfully", messages_processed=messages_processed)
         else:
-            logger.info("Interrupted", processed=messages_processed)
+            logger.info("Service interrupted", messages_processed=messages_processed)
+    except Exception as e:
+        logger.error("Service error", error=str(e), traceback=traceback.format_exc())
+        raise
     finally:
         mq_client.close()
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--log-level", default=os.getenv("LOG_LEVEL", "INFO"))
-    parser.add_argument("--message-limit", type=int, default=None)
-    args = parser.parse_args()
-
-    setup_logging(args.log_level)
-    config = ServiceConfig.from_env()
-    service_mode(config, message_limit=args.message_limit)
-
-
-if __name__ == "__main__":
-    main()
