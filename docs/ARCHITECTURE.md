@@ -7,22 +7,22 @@ This repository implements the async pipeline shown above. Each ETL is an indepe
 #### Components
 
 - **RabbitMQ**: broker with four queues
-  - `video-cropper-queue`: input for ETL 01 (cropper)
-  - `video-to-frames-queue`: input for ETL 02 (frames)
-  - `frames-to-embeddings-queue`: input for ETL 03 (embeddings)
+  - `video-cropper`: input for ETL 01 (cropper)
+  - `video-to-frames`: input for ETL 02 (frames)
+  - `frames-to-embeddings`: input for ETL 03 (embeddings)
   - `DLQ`: dead‑letter queue for poison/dead messages
 - **ETL 01 – video-cropper.py**
-  - Input: `video-cropper-queue`
+  - Input: `video-cropper`
   - Reads `.mp4` from `oriane-contents` (S3)
   - Writes cropped `.mp4` to `oriane-crops` (S3)
   - On success: emits a message for ETL 02 (see Queues & messages)
 - **ETL 02 – video-to-frames.py**
-  - Input: `video-to-frames-queue`
+  - Input: `video-to-frames`
   - Reads cropped `.mp4` from `oriane-crops` (S3)
   - Writes frames `.png[]` to `oriane-frames` (S3)
   - On success: emits a message for ETL 03
 - **ETL 03 – frames-to-embeddings.py**
-  - Input: `frames-to-embeddings-queue`
+  - Input: `frames-to-embeddings`
   - Reads `.png[]` from `oriane-frames` (S3)
   - Computes embeddings and upserts vectors to `qdrant`
 - **Qdrant**: vector database for embeddings
@@ -30,11 +30,11 @@ This repository implements the async pipeline shown above. Each ETL is an indepe
 
 #### Flow (happy path)
 
-1. Produce message to `video-cropper-queue` with the source video location
+1. Produce message to `video-cropper` with the source video location
 2. ETL 01 downloads from `oriane-contents`, crops, uploads to `oriane-crops`
-3. ETL 01 emits message to `video-to-frames-queue`
+3. ETL 01 emits message to `video-to-frames`
 4. ETL 02 downloads cropped video, produces frames to `oriane-frames`
-5. ETL 02 emits message to `frames-to-embeddings-queue`
+5. ETL 02 emits message to `frames-to-embeddings`
 6. ETL 03 downloads frames, computes embeddings, upserts to Qdrant
 
 Failures for any ETL are routed to the **DLQ** according to retry policy. See `docs/QUEUES.md` for message shapes and environment variables to align queue names between code and infrastructure.

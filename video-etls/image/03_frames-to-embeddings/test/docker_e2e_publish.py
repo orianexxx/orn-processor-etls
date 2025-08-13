@@ -19,7 +19,7 @@ def main(messages_path: str) -> None:
     user = os.getenv("RABBITMQ_USERNAME", "guest")
     pwd = os.getenv("RABBITMQ_PASSWORD", "guest")
     vhost = os.getenv("RABBITMQ_VHOST", "/")
-    queue = os.getenv("RABBITMQ_QUEUE", "frames-to-embeddings-queue")
+    queue = os.getenv("RABBITMQ_QUEUE", "frames-to-embeddings")
 
     creds = pika.PlainCredentials(user, pwd)
     params = pika.ConnectionParameters(host=host, port=port, virtual_host=vhost, credentials=creds)

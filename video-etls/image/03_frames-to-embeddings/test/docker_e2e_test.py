@@ -78,7 +78,7 @@ def test_docker_e2e_process_messages() -> None:
         "docker","run","--rm","--network","host",
         "-w", SERVICE_WORKDIR,
         "-e", PYTHONPATH_ENV,
-        "-e", "RABBITMQ_QUEUE=frames-to-embeddings-queue",
+        "-e", "RABBITMQ_QUEUE=frames-to-embeddings",
         "-v", f"{HOST_MESSAGES_DIR}:{CONTAINER_DATA_DIR}:ro",
         IMAGE_NAME,
         "python3","test/docker_e2e_publish.py", CONTAINER_MESSAGES_PATH,
@@ -93,7 +93,7 @@ def test_docker_e2e_process_messages() -> None:
         "docker","run","--rm","--network","host",
         "-w", SERVICE_WORKDIR,
         "-e", PYTHONPATH_ENV,
-        "-e", "RABBITMQ_QUEUE=frames-to-embeddings-queue",
+        "-e", "RABBITMQ_QUEUE=frames-to-embeddings",
         IMAGE_NAME,
         "python3","main.py",
     ]

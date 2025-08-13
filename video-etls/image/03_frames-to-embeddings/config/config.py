@@ -86,7 +86,7 @@ class ServiceConfig:
             mq_port=int(os.getenv("RABBITMQ_PORT", "5672")),
             mq_user=os.getenv("RABBITMQ_USERNAME", os.getenv("RABBITMQ_DEFAULT_USER", "guest")),
             mq_pass=os.getenv("RABBITMQ_PASSWORD", os.getenv("RABBITMQ_DEFAULT_PASS", "guest")),
-            mq_queue=os.getenv("RABBITMQ_QUEUE", "frames-to-embeddings-queue"),
+            mq_queue=os.getenv("RABBITMQ_QUEUE", "frames-to-embeddings"),
             mq_vhost=os.getenv("RABBITMQ_VHOST", "/"),
             job_message_limit=int(os.getenv("JOB_MESSAGE_LIMIT", "100")),
             qdrant_url=os.getenv("QDRANT_URL", "http://localhost:6333"),
