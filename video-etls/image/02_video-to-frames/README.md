@@ -23,16 +23,18 @@ Path traversal is prevented (`..`, `/`, `\` rejected in components)
 
 Input message example:
 {
-  "platform": "instagram",
-  "code": "C_2tlNVJHjo"
+"platform": "instagram",
+"code": "C_2tlNVJHjo"
 }
 
 Resolution rules:
+
 - Platform and code are required and validated.
 
 ## Configuration
 
 All via `config/.env` (see `.env.sample`):
+
 - RABBITMQ_HOST, RABBITMQ_PORT, RABBITMQ_USERNAME, RABBITMQ_PASSWORD
 - RABBITMQ_QUEUE=video-to-frames-queue
 - AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, S3_INPUT_BUCKET=oriane-crops, S3_OUTPUT_BUCKET=oriane-frames
@@ -42,20 +44,44 @@ All via `config/.env` (see `.env.sample`):
 
 ## Running (Docker)
 
-- Copy `.env.sample` to `config/.env` and fill RabbitMQ + S3 settings
-- Build & run:
+- Copy `config/example.env` to `config/.env` and fill RabbitMQ + S3 settings
+- Build & run with compose:
   docker compose -f docker/docker-compose.yml up --build
 - Health check endpoint in container: GET http://localhost:8081/health
 
+### Manual build/run
+
+Build from repository root to include shared utils:
+
+```
+docker build \
+  -t orn-etl-video-to-frames-py:latest \
+  -f video-etls/image/02_video-to-frames/docker/Dockerfile \
+  --build-arg SERVICE_DIR=video-etls/image/02_video-to-frames \
+  .
+```
+
+Run the service container:
+
+```
+docker run --rm --network host \
+  -w /app/video-etls/image/02_video-to-frames \
+  -v $(pwd)/video-etls/image/02_video-to-frames/config:/app/video-etls/image/02_video-to-frames/config:ro \
+  -e PYTHONPATH=/app/video-etls/image/02_video-to-frames:/app:/app/utils/py \
+  orn-etl-video-to-frames-py:latest \
+  python3 main.py --log-level INFO --message-limit 10
+```
+
 ## Processing Flow
 
-1) Consume message from RabbitMQ
-2) Validate/resolve platform & code
-3) Download `video.mp4` from `oriane-crops`
-4) Extract scene frames, filter non-informative frames, save PNGs
-5) Optional deduplication
-6) Upload frames to `oriane-frames`
+1. Consume message from RabbitMQ
+2. Validate/resolve platform & code
+3. Download `video.mp4` from `oriane-crops`
+4. Extract scene frames, filter non-informative frames, save PNGs
+5. Optional deduplication
+6. Upload frames to `oriane-frames`
 
 ## Notes
+
 - Uses shared `utils/py/clients` for RabbitMQ and S3
 - Keep config minimal and dependencies light (no GPU requirements)

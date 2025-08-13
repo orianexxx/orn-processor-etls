@@ -2,8 +2,6 @@ PYTHON := python3
 POETRY := poetry
 DOCKER := docker
 
-COMPOSE := docker compose -f docker/docker-compose.yml
-
 .PHONY: help
 help:
 	@echo "video-to-frames - commands:"
@@ -19,15 +17,18 @@ install:
 
 .PHONY: run
 run:
-	LOG_LEVEL=DEBUG $(PYTHON) src/main.py --message-limit 1
+	LOG_LEVEL=DEBUG $(PYTHON) main.py --message-limit 1
 
 .PHONY: docker-build
 docker-build:
-	$(COMPOSE) build
+	$(DOCKER) build -f Dockerfile -t orn-etl-video-to-frames-py:latest --build-arg SERVICE_DIR=. ../../..
 
 .PHONY: docker-up
 docker-up:
-	$(COMPOSE) up -d --build
+	$(DOCKER) run --rm --network host -w /app/video-etls/image/02_video-to-frames \
+	  -e PYTHONPATH="/app/video-etls/image/02_video-to-frames:/app:/app/utils/py" \
+	  -v $(PWD)/config:/app/video-etls/image/02_video-to-frames/config:ro \
+	  orn-etl-video-to-frames-py:latest python3 main.py
 
 .PHONY: docker-logs
 docker-logs:
