@@ -102,3 +102,4 @@ docker build "${BUILD_FLAGS[@]}" "${BUILD_CONTEXT}"
 echo "Image built successfully: ${IMAGE_NAME}:${TAG}"
 
 
+

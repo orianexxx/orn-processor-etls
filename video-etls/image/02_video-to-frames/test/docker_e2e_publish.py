@@ -28,7 +28,7 @@ def main() -> None:
     vhost = os.getenv("RABBITMQ_VHOST", "/")
     user = os.getenv("RABBITMQ_USERNAME", "guest")
     pwd = os.getenv("RABBITMQ_PASSWORD", "guest")
-    queue = os.getenv("RABBITMQ_QUEUE", "video-to-frames-queue")
+    queue = os.getenv("RABBITMQ_QUEUE", "video-to-frames")
 
     creds = pika.PlainCredentials(user, pwd)
     params = pika.ConnectionParameters(

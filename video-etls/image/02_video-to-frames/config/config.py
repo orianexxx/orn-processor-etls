@@ -78,7 +78,7 @@ class ServiceConfig:
             rabbitmq_port=int(os.getenv("RABBITMQ_PORT", "5672")),
             rabbitmq_username=os.getenv("RABBITMQ_USERNAME", "guest"),
             rabbitmq_password=os.getenv("RABBITMQ_PASSWORD", "guest"),
-            rabbitmq_queue=os.getenv("RABBITMQ_QUEUE", "video-to-frames-queue"),
+            rabbitmq_queue=os.getenv("RABBITMQ_QUEUE", "video-to-frames"),
             rabbitmq_vhost=os.getenv("RABBITMQ_VHOST", "/"),
             rabbitmq_enable_dlq=cls._get_bool("DLQ_ENABLED", True),
             rabbitmq_dlq_name=os.getenv("DLQ_QUEUE_NAME", "video-to-frames-queue.dlq"),

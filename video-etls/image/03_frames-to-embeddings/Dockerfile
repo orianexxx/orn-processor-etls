@@ -44,3 +44,4 @@ ENV PYTHONPATH=/app/$SERVICE_DIR:/app:/app/utils/py
 CMD ["python3", "main.py"]
 
 
+
