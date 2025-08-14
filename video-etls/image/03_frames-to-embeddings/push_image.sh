@@ -18,6 +18,12 @@ fi
 # Configuration with sensible defaults, overridable via env or config/.env
 : "${IMAGE_NAME:=orn-etl-frames-to-embeddings-py}"
 : "${TAG:=latest}"
+# Avoid slow/hanging EC2 metadata credential lookups by default
+: "${AWS_EC2_METADATA_DISABLED:=true}"
+export AWS_EC2_METADATA_DISABLED
+# Cap AWS CLI retries to avoid long hangs
+: "${AWS_MAX_ATTEMPTS:=3}"
+export AWS_MAX_ATTEMPTS
 
 # Build control
 SKIP_BUILD=false
@@ -98,8 +104,16 @@ if [ -z "${AWS_REGION:-}" ]; then
   AWS_REGION="us-east-1"
 fi
 
-# Resolve account id using the selected profile (if provided)
-: "${ACCOUNT_ID:=$(aws "${AWS_FLAGS[@]}" sts get-caller-identity --query Account --output text 2>/dev/null || echo 509399609859)}"
+# Validate credentials early to avoid long hangs
+echo -e "${YELLOW}Validating AWS credentials...${NC}"
+if ! aws "${AWS_FLAGS[@]}" sts get-caller-identity >/dev/null 2>&1; then
+  echo "Error: AWS credentials not found or invalid." >&2
+  echo "Provide -P <profile> or set AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY and pass --prefer-env." >&2
+  exit 1
+fi
+
+# Resolve account id using the selected profile (required)
+ACCOUNT_ID="$(aws "${AWS_FLAGS[@]}" sts get-caller-identity --query Account --output text)"
 
 ECR_REPO="${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/${IMAGE_NAME}"
 
@@ -180,12 +194,13 @@ if ! docker tag "${IMAGE_NAME}:${TAG}" "${ECR_REPO}:${TAG}"; then
 fi
 
 # Push with timeout (use `timeout` if available)
-echo -e "${YELLOW}Pushing image to ECR (this may take a few minutes)...${NC}"
+PUSH_TIMEOUT="${PUSH_TIMEOUT:-3000}"
+echo -e "${YELLOW}Pushing image to ECR (timeout: ${PUSH_TIMEOUT}s)...${NC}"
 if command -v timeout &>/dev/null; then
-  timeout 3000 docker push "${ECR_REPO}:${TAG}"
+  timeout "${PUSH_TIMEOUT}" docker push "${ECR_REPO}:${TAG}"
   status=$?
   if [ $status -eq 124 ]; then
-    echo "Error: Docker push timed out after 50 minutes"
+    echo "Error: Docker push timed out after ${PUSH_TIMEOUT}s"
     exit 1
   elif [ $status -ne 0 ]; then
     echo "Error: Failed to push image to ECR"
