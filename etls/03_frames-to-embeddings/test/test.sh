@@ -86,6 +86,9 @@ if [[ -z "${QDRANT_URL:-}" ]]; then
   fi
 fi
 
+# Ensure QDRANT_URL is available to child processes
+export QDRANT_URL
+
 echo "[e2e] Using image: $IMAGE_NAME"
 echo "[e2e] RabbitMQ: ${RABBITMQ_HOST}:${RABBITMQ_PORT} | Qdrant: ${QDRANT_URL:-http://127.0.0.1:6333}"
 
@@ -115,7 +118,7 @@ fi
 _target_host="${QDRANT_HOST}"
 if [[ -n "${QDRANT_URL:-}" ]]; then
   # Extract host from URL
-  _target_host="$(python3 - <<'PY'
+  _target_host="$(QDRANT_URL="$QDRANT_URL" python3 - <<'PY'
 import os
 from urllib.parse import urlparse
 u=os.environ.get('QDRANT_URL','')
@@ -157,6 +160,16 @@ if [[ "${QDRANT_SCHEME:-}" == "https" && -n "${QDRANT_PORT:-}" ]]; then
   if ! curl "${_preflight_flags[@]}" "${QDRANT_URL}" >/dev/null 2>&1; then
     echo "[e2e] HTTPS preflight failed for ${QDRANT_URL}; retrying without explicit port..."
     unset QDRANT_PORT QDRANT_HTTP_PORT QDRANT_TCP_PORT
+    QDRANT_URL="https://${QDRANT_HOST}"
+  fi
+fi
+
+# If HTTP with explicit port fails and host is remote, try HTTPS without port (common ingress)
+if [[ "${QDRANT_SCHEME:-}" == "http" && -n "${QDRANT_PORT:-}" && "${_target_host}" != "127.0.0.1" && "${_target_host}" != "localhost" ]]; then
+  if ! curl "${_preflight_flags[@]}" "${QDRANT_URL}" >/dev/null 2>&1; then
+    echo "[e2e] HTTP preflight failed for ${QDRANT_URL}; retrying with https and no port..."
+    unset QDRANT_PORT QDRANT_HTTP_PORT QDRANT_TCP_PORT
+    QDRANT_SCHEME="https"
     QDRANT_URL="https://${QDRANT_HOST}"
   fi
 fi

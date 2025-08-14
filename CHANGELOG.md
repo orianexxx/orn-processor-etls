@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file. Versions follow Semantic Versioning. Entries below were compiled from the git history.
 
+## [1.0.1] - 2025-08-14
+
+- Changed
+  - Refine Qdrant URL resolution and env alias support in embeddings ETL
+  - Prefer local Qdrant during E2E by default and consistently propagate URL to publisher/consumer/verify steps
+  - Improve E2E readiness checks with timeout and optional insecure flag for HTTPS
+- Docs
+  - Clarify Qdrant env variable aliases in ETL 03 README
+
 ## [1.0.0] - 2025-08-14
 
 First stable release of the Oriane ORN Processor ETLs.

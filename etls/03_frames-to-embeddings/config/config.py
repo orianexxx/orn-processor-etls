@@ -43,6 +43,8 @@ class ServiceConfig:
     qdrant_collection: str = "watched_frames"
     watched_videos_collection: str = "watched_videos"
     embedding_dimension: int = 512
+    qdrant_prefer_grpc: bool = False
+    qdrant_timeout_seconds: float = 30.0
 
     # Model
     model_name: str = "jinaai/jina-clip-v2"
@@ -115,7 +117,14 @@ class ServiceConfig:
             explicit_port = q_port_env if (os.getenv("QDRANT_PORT") or os.getenv("QDRANT_HTTP_PORT")) else None
             port = explicit_port or (str(parsed_port) if parsed_port else None)
 
-            # Build URL; omit port for https unless explicitly set
+            # If targeting remote HTTPS and a port is present only due to env/.env, drop it by default.
+            # Many ingress setups terminate TLS on 443 without exposing 6333. Allow forcing via QDRANT_STRICT_PORT.
+            host_is_local = host_only in {"", "localhost", "127.0.0.1"}
+            strict_port = (os.getenv("QDRANT_STRICT_PORT", "0").strip().lower() in {"1", "true", "yes", "on"})
+            if scheme == "https" and not host_is_local and explicit_port and not strict_port:
+                port = None
+
+            # Build URL; omit port for https unless explicitly set/forced
             if port and (scheme != "https" or explicit_port):
                 derived_qdrant_url = f"{scheme}://{host_only}:{port}"
             else:
@@ -155,6 +164,8 @@ class ServiceConfig:
             ),
             watched_videos_collection=os.getenv("QDRANT_VIDEO_COLLECTION", "watched_videos"),
             embedding_dimension=int(os.getenv("EMBEDDING_DIMENSION", "512")),
+            qdrant_prefer_grpc=(os.getenv("QDRANT_PREFER_GRPC", "0").strip().lower() in {"1","true","yes","on"}),
+            qdrant_timeout_seconds=float(os.getenv("QDRANT_TIMEOUT_SECONDS", "30.0")),
             model_name=os.getenv("MODEL_NAME", "openai/clip-vit-base-patch32"),
             model_device=os.getenv("MODEL_DEVICE", "cpu"),
             model_batch_size=int(os.getenv("MODEL_BATCH_SIZE", "32")),

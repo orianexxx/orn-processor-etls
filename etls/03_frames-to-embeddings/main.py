@@ -159,7 +159,12 @@ def handle_message(cfg: ServiceConfig, storage: JsonStorage, body: bytes) -> Non
     
     # Upsert to Qdrant (also ensure watched_videos metadata exists)
     try:
-        client = QdrantClient(url=cfg.qdrant_url, api_key=cfg.qdrant_api_key)
+        client = QdrantClient(
+            url=cfg.qdrant_url,
+            api_key=cfg.qdrant_api_key,
+            prefer_grpc=cfg.qdrant_prefer_grpc,
+            timeout=cfg.qdrant_timeout_seconds,
+        )
         ensure_collection(client, cfg.qdrant_collection, cfg.embedding_dimension)
         ensure_collection(client, cfg.watched_videos_collection, 512)
 

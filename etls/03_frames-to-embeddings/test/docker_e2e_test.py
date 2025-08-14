@@ -13,7 +13,6 @@ import pytest
 IMAGE_NAME = os.getenv("FRAMES_TO_EMBEDDINGS_IMAGE", "orn-etl-frames-to-embeddings-py:latest")
 SERVICE_WORKDIR = "/app/etls/03_frames-to-embeddings"
 PYTHONPATH_ENV = f"PYTHONPATH={SERVICE_WORKDIR}:/app:/app/utils/py"
-QDRANT_URL = os.getenv("QDRANT_URL", "http://localhost:6333")
 QDRANT_API_KEY = os.getenv("QDRANT_API_KEY")
 VERBOSE = os.getenv("DOCKER_TEST_VERBOSE", "0").lower() in {"1", "true", "yes"}
 # If user explicitly sets QDRANT_URL, respect it. Otherwise, prefer local during E2E unless opted out.
@@ -169,12 +168,24 @@ def test_docker_e2e_process_messages() -> None:
         val = os.getenv(key)
         if val:
             publish_cmd += ["-e", f"{key}={val}"]
-    # Inject Qdrant URL into container when forcing local for E2E to avoid using remote from config/.env
+    # Prefer QDRANT_HOST/PORT/SCHEME over QDRANT_URL to avoid accidental port issues.
+    # If explicit QDRANT_URL is set in the environment, parse it into HOST/SCHEME/PORT.
+    from urllib.parse import urlparse
     qdrant_env_flags: list[str] = []
     if _explicit_qdrant_url:
-        qdrant_env_flags += ["-e", f"QDRANT_URL={_explicit_qdrant_url}"]
+        p = urlparse(_explicit_qdrant_url)
+        if p.hostname:
+            qdrant_env_flags += ["-e", f"QDRANT_HOST={p.hostname}"]
+        if p.scheme:
+            qdrant_env_flags += ["-e", f"QDRANT_SCHEME={p.scheme}"]
+        if p.port:
+            qdrant_env_flags += ["-e", f"QDRANT_PORT={p.port}"]
     elif _use_local_qdrant:
-        qdrant_env_flags += ["-e", "QDRANT_URL=http://localhost:6333"]
+        qdrant_env_flags += [
+            "-e", "QDRANT_HOST=localhost",
+            "-e", "QDRANT_SCHEME=http",
+            "-e", "QDRANT_PORT=6333",
+        ]
     publish_cmd += qdrant_env_flags
     publish_cmd += [
         IMAGE_NAME,
@@ -198,7 +209,7 @@ def test_docker_e2e_process_messages() -> None:
         "-e", "MODEL_NAME=openai/clip-vit-base-patch32",
         "-e", "EMBEDDING_DIMENSION=512",
     ]
-    # Ensure the service uses local Qdrant during E2E unless explicitly overridden
+    # Ensure the service uses intended Qdrant via HOST/PORT/SCHEME
     consume_cmd += qdrant_env_flags
     if os.path.isdir(HOST_AWS_DIR):
         consume_cmd += ["-v", f"{HOST_AWS_DIR}:/root/.aws:ro"]
