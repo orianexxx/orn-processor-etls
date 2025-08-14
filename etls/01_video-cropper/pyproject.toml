@@ -2,7 +2,7 @@
 name = "video-cropper-etl"
 version = "0.1.0"
 description = "Video cropper ETL service"
-readme = "README.md"
+authors = ["Oriane Team <dev@oriane.com>"]
 # Intentionally omitting authors to follow repository rules
 packages = []
 
