@@ -11,13 +11,12 @@ import os
 import sys
 from pathlib import Path
 from typing import Any, Dict, Optional, List
-
-import pika
 from qdrant_client import QdrantClient
 from qdrant_client.http.models import Distance, VectorParams, PointStruct
 from qdrant_client.http.exceptions import UnexpectedResponse
 
 from config.config import ServiceConfig
+from clients.rabbitmq_client import create_client as create_mq_client
 
 # Ensure shared utils may be importable if ever needed (keep consistent path)
 _service_dir = Path(__file__).parent
@@ -100,13 +99,22 @@ def upsert_points(
 # Message handling
 # ----------------------------------------------------------------------------
 
-def handle_message(cfg: ServiceConfig, storage: JsonStorage, body: bytes) -> None:
+def handle_message(cfg: ServiceConfig, storage: JsonStorage, message: Any) -> None:
     import time
     from pathlib import Path as _Path
-    data = json.loads(body.decode("utf-8"))
-    platform = (data.get("platform") or "").strip()
-    code = (data.get("code") or "").strip()
-    job_id: Optional[str] = data.get("job_id")
+    # Accept parsed dict or list (client passes parsed JSON already)
+    if isinstance(message, list):
+        # Process items sequentially
+        for item in message:
+            handle_message(cfg, storage, item)
+        return
+
+    if not isinstance(message, dict):
+        raise ValueError("Invalid message type; expected object or array")
+
+    platform = (message.get("platform") or "").strip()
+    code = (message.get("code") or "").strip()
+    job_id: Optional[str] = message.get("job_id")
     frames_prefix = None
 
     if not platform or not code:
@@ -279,62 +287,58 @@ def run_service() -> None:
     else:
         logging.info(f"Device configured: {cfg.model_device}")
 
-    credentials = pika.PlainCredentials(cfg.mq_user, cfg.mq_pass)
-    params = pika.ConnectionParameters(
+    # Use shared RabbitMQ client (no queue declares; infra must provision queues)
+    mq_client = create_mq_client(
         host=cfg.mq_host,
-        port=cfg.mq_port,
         virtual_host=getattr(cfg, "mq_vhost", "/"),
-        credentials=credentials,
+        port=cfg.mq_port,
+        username=cfg.mq_user,
+        password=cfg.mq_pass,
+        queue_name=cfg.mq_queue,
+        # DLQ defaults: enable but no app-level retries by default, like 01/02
+        enable_dlq=True,
+        dlq_name=f"{cfg.mq_queue}.dlq",
+        # Avoid exchange declares by using default exchange in client
+        max_retries=int(os.getenv("MAX_RETRIES", "0")),
+        retry_ttl_base=int(os.getenv("RETRY_BACKOFF_BASE", "60000")),
+        retry_ttl_multiplier=float(os.getenv("RETRY_BACKOFF_MULTIPLIER", "2.0")),
+        retry_ttl_max=int(os.getenv("RETRY_BACKOFF_MAX", "300000")),
+        permanent_dlq_name=os.getenv("PERMANENT_DLQ_NAME", f"{cfg.mq_queue}.permanent-dlq"),
     )
-    connection = pika.BlockingConnection(params)
-    channel = connection.channel()
-    channel.queue_declare(queue=cfg.mq_queue, durable=True)
+
+    if not mq_client.connect():
+        logging.critical("Failed to connect to RabbitMQ")
+        sys.exit(1)
 
     processed = 0
 
-    def _callback(ch, method, properties, body):
+    def _on_message(data: Any) -> None:
         nonlocal processed
-        try:
-            handle_message(cfg, storage, body)
-            ch.basic_ack(delivery_tag=method.delivery_tag)
-        except Exception as e:
-            logging.exception("Failed to process message: %s", e)
-            # Nack with requeue=false to avoid tight loops; DLQ should be set at broker policy level
-            ch.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
-        finally:
-            processed += 1
-            if processed >= cfg.job_message_limit:
-                # Graceful shutdown
-                ch.stop_consuming()
-
-    channel.basic_qos(prefetch_count=1)
+        handle_message(cfg, storage, data)
+        processed += 1
+        if processed >= cfg.job_message_limit:
+            # Signal to stop via KeyboardInterrupt; client will re-raise for us
+            raise KeyboardInterrupt("Message limit reached")
 
     logging.info("Frames→Embeddings service started. Waiting for messages on '%s'...", cfg.mq_queue)
 
-    # Implement idle-exit consumption loop
     try:
-        while True:
-            method, properties, body = channel.basic_get(queue=cfg.mq_queue, auto_ack=False)
-            if method is None:
-                if cfg.exit_on_idle:
-                    logging.info("No more messages in queue. Exiting due to idle.")
-                    break
-                else:
-                    # Sleep briefly then continue polling
-                    import time as _t
-                    _t.sleep(max(0.1, float(cfg.idle_timeout_seconds)))
-                    continue
-            try:
-                _callback(channel, method, properties, body)
-            except Exception:
-                # _callback handles its own acks/nacks and exceptions
-                pass
-            if processed >= cfg.job_message_limit:
-                logging.info("Processed job_message_limit=%d. Exiting.", cfg.job_message_limit)
-                break
+        mq_client.consume_messages(
+            callback=_on_message,
+            idle_timeout_seconds=float(getattr(cfg, "idle_timeout_seconds", 5.0)),
+            exit_on_idle=bool(getattr(cfg, "exit_on_idle", True)),
+        )
+    except KeyboardInterrupt as e:
+        if "Message limit reached" in str(e):
+            logging.info("Processed job_message_limit=%d. Exiting.", cfg.job_message_limit)
+        else:
+            logging.info("Service interrupted by user")
+    except Exception as e:
+        logging.error("Service error: %s", e)
+        raise
     finally:
         try:
-            connection.close()
+            mq_client.close()
         except Exception:
             pass
 

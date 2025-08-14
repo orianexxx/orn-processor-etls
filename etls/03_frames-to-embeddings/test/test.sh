@@ -113,6 +113,19 @@ else
   docker compose -f "$REPO_ROOT/rabbit-mq/docker-compose.yml" up -d >/dev/null
 fi
 
+echo "[e2e] Waiting for RabbitMQ container health..."
+for i in $(seq 1 60); do
+  status=$(docker inspect -f '{{.State.Health.Status}}' orn-rabbitmq 2>/dev/null || echo "")
+  if [[ "$status" == "healthy" ]]; then
+    echo "[e2e] RabbitMQ is healthy."
+    break
+  fi
+  sleep 1
+  if [[ $i -eq 60 ]]; then
+    echo "[e2e] WARN: RabbitMQ not healthy after 60s; falling back to TCP check" >&2
+  fi
+done
+
 # Start local Qdrant only if targeting localhost
 _target_host="${QDRANT_HOST}"
 if [[ -n "${QDRANT_URL:-}" ]]; then

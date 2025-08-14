@@ -54,6 +54,19 @@ docker build -t "$IMAGE_NAME" \
 echo "[e2e] Starting RabbitMQ (docker compose) if needed..."
 docker compose -f "$REPO_ROOT/rabbit-mq/docker-compose.yml" up -d >/dev/null
 
+echo "[e2e] Waiting for RabbitMQ container health..."
+for i in $(seq 1 60); do
+  status=$(docker inspect -f '{{.State.Health.Status}}' orn-rabbitmq 2>/dev/null || echo "")
+  if [[ "$status" == "healthy" ]]; then
+    echo "[e2e] RabbitMQ is healthy."
+    break
+  fi
+  sleep 1
+  if [[ $i -eq 60 ]]; then
+    echo "[e2e] WARN: RabbitMQ not healthy after 60s; falling back to TCP check" >&2
+  fi
+done
+
 echo "[e2e] Waiting for RabbitMQ TCP $RABBITMQ_HOST:$RABBITMQ_PORT..."
 for i in $(seq 1 30); do
   if (echo >"/dev/tcp/$RABBITMQ_HOST/$RABBITMQ_PORT") >/dev/null 2>&1; then

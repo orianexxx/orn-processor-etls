@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file. Versions follow
 ## [1.0.1] - 2025-08-14
 
 - Changed
-  - Refine Qdrant URL resolution and env alias support in embeddings ETL
+  - Refine Qdrant URL resolution and env alias support in embeddings 03 ETL
   - Prefer local Qdrant during E2E by default and consistently propagate URL to publisher/consumer/verify steps
   - Improve E2E readiness checks with timeout and optional insecure flag for HTTPS
 - Docs

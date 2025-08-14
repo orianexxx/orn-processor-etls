@@ -217,7 +217,7 @@ fi
 
 # Push with timeout (use `timeout` if available)
 PUSH_TIMEOUT="${PUSH_TIMEOUT:-3000}"
-echo -e "${YELLOW}Pushing image to ECR (timeout: ${PUSH_TIMEOUT}s)...${NC}"
+echo -e "${YELLOW}Pushing image to ECR (this may take a few minutes)...${NC}"
 if command -v timeout &>/dev/null; then
   timeout "${PUSH_TIMEOUT}" docker push "${ECR_REPO}:${TAG}"
   status=$?
