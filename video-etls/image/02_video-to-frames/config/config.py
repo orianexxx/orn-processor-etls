@@ -102,8 +102,8 @@ class ServiceConfig:
             solid_min_dim=int(os.getenv("SOLID_MIN_DIM", os.getenv("ORIANE_SOLID_MIN_DIM", "50"))),
             solid_std_thresh=float(os.getenv("SOLID_STD_THRESH", os.getenv("ORIANE_SOLID_STD_THRESH", "3.0"))),
             max_workers=int(os.getenv("MAX_WORKERS", os.getenv("ORIANE_MAX_WORKERS", "4"))),
-            enable_dedup=cls._get_bool("ENABLE_DEDUP", os.getenv("ORIANE_ENABLE_DEDUP", "0") == "1"),
-            extract_all_frames=cls._get_bool("EXTRACT_ALL_FRAMES", True),
+            enable_dedup=cls._get_bool("ENABLE_DEDUP", False),
+            extract_all_frames=cls._get_bool("EXTRACT_ALL_FRAMES", False),
             frame_stride=int(os.getenv("FRAME_STRIDE", "1")),
             # Health/metrics
             health_check_port=int(os.getenv("HEALTH_CHECK_PORT", "8081")),

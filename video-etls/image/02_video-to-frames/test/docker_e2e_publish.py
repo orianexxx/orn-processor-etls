@@ -4,8 +4,11 @@ from __future__ import annotations
 import json
 import os
 import sys
+import subprocess
 from pathlib import Path
 
+import boto3  # type: ignore
+from botocore.exceptions import ClientError  # type: ignore
 import pika  # type: ignore
 from dotenv import load_dotenv  # type: ignore
 
@@ -22,6 +25,8 @@ def main() -> None:
 
     # Load service env
     load_dotenv("config/.env")
+
+    # No explicit input_s3_key: service will derive from platform/code
 
     host = os.getenv("RABBITMQ_HOST", "localhost")
     port = int(os.getenv("RABBITMQ_PORT", "5672"))
@@ -57,6 +62,7 @@ def main() -> None:
                 "job_id": f"vtf-docker-e2e-{idx}",
                 "platform": platform,
                 "code": code,
+                # No input_s3_key on purpose
             }
         ).encode("utf-8")
         ch.basic_publish(

@@ -7,7 +7,7 @@ with support for AWS S3 and generic S3-compatible endpoints.
 import logging
 import os
 from pathlib import Path
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 
 try:
     import boto3
@@ -276,6 +276,50 @@ class S3Client:
             logger.error(f"Failed to delete {s3_key}: {e}")
             return False
 
+    def prefix_exists(self, bucket: str, prefix: str) -> bool:
+        """Return True if there is at least one object under the given prefix."""
+        if not self.client:
+            return False
+        try:
+            resp = self.client.list_objects_v2(Bucket=bucket, Prefix=prefix, MaxKeys=1)
+            return bool(resp.get("KeyCount", 0))
+        except Exception as e:
+            logger.error(f"Failed to list prefix s3://{bucket}/{prefix}: {e}")
+            return False
+
+    def delete_prefix(self, bucket: str, prefix: str) -> int:
+        """Delete all objects under a prefix. Returns number of deleted objects."""
+        if not self.client:
+            logger.warning("S3 client not initialized")
+            return 0
+        try:
+            paginator = self.client.get_paginator('list_objects_v2')
+            deleted_total = 0
+            for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+                contents = page.get('Contents') or []
+                if not contents:
+                    continue
+                # Batch delete up to 1000 keys per request
+                batch: List[Dict[str, str]] = []
+                for obj in contents:
+                    key = obj.get('Key')
+                    if not key:
+                        continue
+                    batch.append({'Key': key})
+                    if len(batch) == 1000:
+                        resp = self.client.delete_objects(Bucket=bucket, Delete={'Objects': batch})
+                        deleted_total += len(resp.get('Deleted', []))
+                        batch = []
+                if batch:
+                    resp = self.client.delete_objects(Bucket=bucket, Delete={'Objects': batch})
+                    deleted_total += len(resp.get('Deleted', []))
+            if deleted_total > 0:
+                logger.info(f"Deleted {deleted_total} objects under s3://{bucket}/{prefix}")
+            return deleted_total
+        except Exception as e:
+            logger.error(f"Failed to delete prefix s3://{bucket}/{prefix}: {e}")
+            return 0
+
     def generate_presigned_url(
         self,
         s3_key: str,
@@ -376,6 +420,20 @@ class MockS3Client:
             logger.debug(f"Mock deleted {s3_key}")
             return True
         return False
+
+    def prefix_exists(self, bucket: str, prefix: str) -> bool:
+        """Mock prefix exists check."""
+        for key in self.files.keys():
+            if key.startswith(prefix):
+                return True
+        return False
+
+    def delete_prefix(self, bucket: str, prefix: str) -> int:
+        """Mock delete prefix."""
+        to_delete = [k for k in list(self.files.keys()) if k.startswith(prefix)]
+        for k in to_delete:
+            del self.files[k]
+        return len(to_delete)
 
     def generate_presigned_url(
         self,

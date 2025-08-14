@@ -34,6 +34,12 @@ RUN if [ -d "/app/video-etls/utils/py" ] && [ ! -d "/app/utils/py" ]; then \
       mkdir -p /app/utils && cp -r /app/video-etls/utils/py /app/utils/py; \
     fi
 
+# Provide a stable path when building from the video-etls/ directory
+# so tests/workflows that expect /app/video-etls/... keep working.
+RUN if [ -d "/app/image" ] && [ ! -d "/app/video-etls" ]; then \
+      mkdir -p /app/video-etls && ln -s /app/image /app/video-etls/image; \
+    fi
+
 # Switch working directory to the service directory (root if SERVICE_DIR='.')
 WORKDIR /app/$SERVICE_DIR
 

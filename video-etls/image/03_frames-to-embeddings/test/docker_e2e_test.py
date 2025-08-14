@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+from threading import Thread
 from pathlib import Path
 from typing import List
 
@@ -12,13 +13,32 @@ import pytest
 IMAGE_NAME = os.getenv("FRAMES_TO_EMBEDDINGS_IMAGE", "orn-etl-frames-to-embeddings-py:latest")
 SERVICE_WORKDIR = "/app/video-etls/image/03_frames-to-embeddings"
 PYTHONPATH_ENV = f"PYTHONPATH={SERVICE_WORKDIR}:/app:/app/utils/py"
+QDRANT_URL = os.getenv("QDRANT_URL", "http://localhost:6333")
+QDRANT_API_KEY = os.getenv("QDRANT_API_KEY")
 VERBOSE = os.getenv("DOCKER_TEST_VERBOSE", "0").lower() in {"1", "true", "yes"}
+AWS_ENV_KEYS = [
+    "AWS_REGION",
+    "AWS_DEFAULT_REGION",
+    "AWS_PROFILE",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+]
 
 THIS_DIR = Path(__file__).resolve().parent
-MESSAGES_PATH = THIS_DIR / "test_messages.json"
+HOST_CONFIG_DIR = str((THIS_DIR.parent / "config").resolve())
+# Allow overriding the test messages path via env (so test wrapper can downsample)
+_env_msg = os.getenv("TEST_MESSAGES_PATH")
+if _env_msg:
+    MESSAGES_PATH = Path(_env_msg).resolve()
+else:
+    MESSAGES_PATH = THIS_DIR / "test_messages.json"
 HOST_MESSAGES_DIR = str(MESSAGES_PATH.parent)
 CONTAINER_DATA_DIR = "/data"
-CONTAINER_MESSAGES_PATH = f"{CONTAINER_DATA_DIR}/test_messages.json"
+CONTAINER_MESSAGES_PATH = f"{CONTAINER_DATA_DIR}/{MESSAGES_PATH.name}"
+HOST_AWS_DIR = str(Path.home() / ".aws")
+# Ensure test scripts are available inside the container regardless of image build freshness
+HOST_TEST_DIR = str(THIS_DIR)
 
 
 def _require_docker() -> None:
@@ -31,6 +51,58 @@ def _fmt_cmd(cmd: List[str]) -> str:
 
 
 def _run(cmd: List[str], timeout: int = 900) -> subprocess.CompletedProcess:
+    if VERBOSE:
+        print("--- CMD ---\n" + _fmt_cmd(cmd), flush=True)
+
+        # Stream output live
+        process = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+        )
+
+        stdout_lines: List[str] = []
+        stderr_lines: List[str] = []
+
+        def _pump(pipe, sink):
+            try:
+                for line in iter(pipe.readline, ""):
+                    sink.append(line)
+                    print(line, end="", flush=True)
+            finally:
+                try:
+                    pipe.close()
+                except Exception:
+                    pass
+
+        t_out = Thread(target=_pump, args=(process.stdout, stdout_lines), daemon=True)
+        t_err = Thread(target=_pump, args=(process.stderr, stderr_lines), daemon=True)
+        t_out.start()
+        t_err.start()
+
+        try:
+            return_code = process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            t_out.join(timeout=1)
+            t_err.join(timeout=1)
+            raise
+
+        t_out.join()
+        t_err.join()
+
+        proc = subprocess.CompletedProcess(
+            args=cmd,
+            returncode=return_code,
+            stdout="".join(stdout_lines),
+            stderr="".join(stderr_lines),
+        )
+        print("\n--- EXIT ---\n" + str(proc.returncode), flush=True)
+        return proc
+
+    # Non-verbose: capture and return
     proc = subprocess.run(
         cmd,
         stdout=subprocess.PIPE,
@@ -38,11 +110,6 @@ def _run(cmd: List[str], timeout: int = 900) -> subprocess.CompletedProcess:
         text=True,
         timeout=timeout,
     )
-    if VERBOSE:
-        print("--- CMD ---\n" + _fmt_cmd(cmd))
-        print("--- EXIT ---\n" + str(proc.returncode))
-        print("--- STDOUT ---\n" + proc.stdout)
-        print("--- STDERR ---\n" + proc.stderr)
     return proc
 
 
@@ -62,6 +129,13 @@ def _load_messages() -> list[dict]:
     data = json.loads(MESSAGES_PATH.read_text())
     if not isinstance(data, list) or not data:
         pytest.skip("No messages in test_messages.json; skipping E2E test")
+    # Optional cap for faster runs
+    try:
+        cap = int(os.getenv("E2E_MSG_LIMIT", "0"))
+    except Exception:
+        cap = 0
+    if cap and cap > 0:
+        data = data[:cap]
     return data
 
 
@@ -79,9 +153,25 @@ def test_docker_e2e_process_messages() -> None:
         "-w", SERVICE_WORKDIR,
         "-e", PYTHONPATH_ENV,
         "-e", "RABBITMQ_QUEUE=frames-to-embeddings",
+        "-e", f"QDRANT_URL={QDRANT_URL}",
+        # Mount messages JSON
         "-v", f"{HOST_MESSAGES_DIR}:{CONTAINER_DATA_DIR}:ro",
+        # Also mount the test directory so docker_e2e_publish.py is present in the container
+        "-v", f"{HOST_TEST_DIR}:{SERVICE_WORKDIR}/test:ro",
+        # Mount config (for env vars if needed)
+        "-v", f"{HOST_CONFIG_DIR}:{SERVICE_WORKDIR}/config:ro",
+    ]
+    if os.path.isdir(HOST_AWS_DIR):
+        publish_cmd += ["-v", f"{HOST_AWS_DIR}:/root/.aws:ro"]
+    for key in AWS_ENV_KEYS:
+        val = os.getenv(key)
+        if val:
+            publish_cmd += ["-e", f"{key}={val}"]
+    if QDRANT_API_KEY:
+        publish_cmd += ["-e", f"QDRANT_API_KEY={QDRANT_API_KEY}"]
+    publish_cmd += [
         IMAGE_NAME,
-        "python3","test/docker_e2e_publish.py", CONTAINER_MESSAGES_PATH,
+        "python3", "test/docker_e2e_publish.py", CONTAINER_MESSAGES_PATH,
     ]
     publish_proc = _run(publish_cmd)
     _assert_success(publish_proc, publish_cmd, context="Failed to publish messages to RabbitMQ")
@@ -94,11 +184,50 @@ def test_docker_e2e_process_messages() -> None:
         "-w", SERVICE_WORKDIR,
         "-e", PYTHONPATH_ENV,
         "-e", "RABBITMQ_QUEUE=frames-to-embeddings",
+        "-e", f"QDRANT_URL={QDRANT_URL}",
+        "-e", f"JOB_MESSAGE_LIMIT={message_limit}",
+        # Mount config (for .env)
+        "-v", f"{HOST_CONFIG_DIR}:{SERVICE_WORKDIR}/config:ro",
+        # Force a stable model that doesn't require extra deps
+        "-e", "MODEL_NAME=openai/clip-vit-base-patch32",
+        "-e", "EMBEDDING_DIMENSION=512",
+    ]
+    if os.path.isdir(HOST_AWS_DIR):
+        consume_cmd += ["-v", f"{HOST_AWS_DIR}:/root/.aws:ro"]
+    for key in AWS_ENV_KEYS:
+        val = os.getenv(key)
+        if val:
+            consume_cmd += ["-e", f"{key}={val}"]
+    if QDRANT_API_KEY:
+        consume_cmd += ["-e", f"QDRANT_API_KEY={QDRANT_API_KEY}"]
+    consume_cmd += [
         IMAGE_NAME,
         "python3","main.py",
     ]
+
+    # 3) Verify embeddings exist in Qdrant for those messages
+    verify_cmd = [
+        "docker","run","--rm","--network","host",
+        "-w", SERVICE_WORKDIR,
+        "-e", PYTHONPATH_ENV,
+        "-e", f"QDRANT_URL={QDRANT_URL}",
+    ]
+    if QDRANT_API_KEY:
+        verify_cmd += ["-e", f"QDRANT_API_KEY={QDRANT_API_KEY}"]
+    verify_cmd += [
+        # Mount messages JSON
+        "-v", f"{HOST_MESSAGES_DIR}:{CONTAINER_DATA_DIR}:ro",
+        # Ensure verify script is available inside the container
+        "-v", f"{HOST_TEST_DIR}:{SERVICE_WORKDIR}/test:ro",
+        IMAGE_NAME,
+        "python3","test/docker_e2e_verify.py", CONTAINER_MESSAGES_PATH,
+    ]
     consume_proc = _run(consume_cmd, timeout=900)
     _assert_success(consume_proc, consume_cmd, context="Service container failed while consuming messages")
+    verify_proc = _run(verify_cmd)
+    _assert_success(verify_proc, verify_cmd, context="Verification step failed")
+    verified = int(verify_proc.stdout.strip().splitlines()[-1]) if verify_proc.stdout.strip() else 0
+    assert verified == message_limit, f"Verified {verified} outputs != expected {message_limit}"
 
 
 

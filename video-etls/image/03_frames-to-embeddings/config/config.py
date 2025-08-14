@@ -22,7 +22,7 @@ class ServiceConfig:
     # S3
     aws_region: str
     s3_frames_bucket: str
-    s3_frames_subdir: str
+    s3_endpoint_url: Optional[str] = None
     aws_access_key: Optional[str] = None
     aws_secret_key: Optional[str] = None
 
@@ -34,6 +34,8 @@ class ServiceConfig:
     mq_queue: str = "frames-to-embeddings"
     mq_vhost: str = "/"
     job_message_limit: int = 100
+    idle_timeout_seconds: float = 5.0
+    exit_on_idle: bool = True
 
     # Qdrant
     qdrant_url: str = "http://localhost:6333"
@@ -79,7 +81,13 @@ class ServiceConfig:
             frames_tmp_dir=frames_tmp_dir,
             aws_region=os.getenv("AWS_REGION", "us-east-1"),
             s3_frames_bucket=os.getenv("S3_FRAMES_BUCKET", "oriane-frames"),
-            s3_frames_subdir=os.getenv("S3_FRAMES_PREFIX", ""),
+            s3_endpoint_url=(
+                os.getenv("S3_ENDPOINT_URL")
+                or os.getenv("AWS_S3_ENDPOINT_URL")
+                or os.getenv("AWS_S3_ENDPOINT")
+                or os.getenv("AWS_ENDPOINT_URL_S3")
+                or None
+            ),
             aws_access_key=os.getenv("AWS_ACCESS_KEY_ID"),
             aws_secret_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
             mq_host=os.getenv("RABBITMQ_HOST", os.getenv("RABBITMQ_DEFAULT_HOST", "localhost")),
@@ -89,11 +97,13 @@ class ServiceConfig:
             mq_queue=os.getenv("RABBITMQ_QUEUE", "frames-to-embeddings"),
             mq_vhost=os.getenv("RABBITMQ_VHOST", "/"),
             job_message_limit=int(os.getenv("JOB_MESSAGE_LIMIT", "100")),
+            idle_timeout_seconds=float(os.getenv("IDLE_TIMEOUT_SECONDS", "5.0")),
+            exit_on_idle=(os.getenv("EXIT_ON_IDLE", "1").strip().lower() in {"1","true","yes","on"}),
             qdrant_url=os.getenv("QDRANT_URL", "http://localhost:6333"),
             qdrant_api_key=os.getenv("QDRANT_API_KEY") or None,
             qdrant_collection=os.getenv("QDRANT_COLLECTION", "watched_frames"),
             embedding_dimension=int(os.getenv("EMBEDDING_DIMENSION", "512")),
-            model_name=os.getenv("MODEL_NAME", "jinaai/jina-clip-v2"),
+            model_name=os.getenv("MODEL_NAME", "openai/clip-vit-base-patch32"),
             model_device=os.getenv("MODEL_DEVICE", "cpu"),
             model_batch_size=int(os.getenv("MODEL_BATCH_SIZE", "32")),
             health_check_port=int(os.getenv("HEALTH_CHECK_PORT", "8081")),

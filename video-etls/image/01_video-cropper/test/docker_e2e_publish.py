@@ -56,8 +56,7 @@ def main() -> None:
                 "video_id": code,
                 "job_id": f"docker-e2e-{idx}",
                 "platform": platform,
-                "code": code,
-                "input_s3_key": f"{platform}/{code}/video.mp4",
+                "code": code
             }
         ).encode("utf-8")
         ch.basic_publish(

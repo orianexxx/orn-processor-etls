@@ -25,16 +25,15 @@ class S3FramesDownloader:
         region: str,
         aws_access_key_id: Optional[str] = None,
         aws_secret_access_key: Optional[str] = None,
+        endpoint_url: Optional[str] = None,
     ) -> None:
+        client_kwargs = {"region_name": region}
+        if endpoint_url:
+            client_kwargs["endpoint_url"] = endpoint_url
         if aws_access_key_id and aws_secret_access_key:
-            self.s3 = boto3.client(
-                "s3",
-                region_name=region,
-                aws_access_key_id=aws_access_key_id,
-                aws_secret_access_key=aws_secret_access_key,
-            )
-        else:
-            self.s3 = boto3.client("s3", region_name=region)
+            client_kwargs["aws_access_key_id"] = aws_access_key_id
+            client_kwargs["aws_secret_access_key"] = aws_secret_access_key
+        self.s3 = boto3.client("s3", **client_kwargs)
         self.bucket = bucket
 
     def list_frames(self, prefix: str) -> List[str]:
@@ -79,15 +78,8 @@ class S3FramesDownloader:
         self.s3.download_file(self.bucket, key, str(local_path))
 
 
-def build_frames_prefix(platform: str, code: str, frames_prefix: str | None, default_subdir: str) -> str:
-    if frames_prefix:
-        return frames_prefix.strip("/") + "/"
-    # Default: <platform>/<code>/
-    # ETL 02 uploads to s3://oriane-frames/<platform>/<code>/<frame>_<sec>.png
-    # Keep compatibility if default_subdir provided (non-empty)
-    default_subdir = default_subdir.strip("/")
-    if default_subdir:
-        return f"{platform}/{code}/{default_subdir}/"
+def build_frames_prefix(platform: str, code: str) -> str:
+    """Canonical S3 prefix for frames: <platform>/<code>/"""
     return f"{platform}/{code}/"
 
 
@@ -107,9 +99,10 @@ def compute_embeddings(
     )
     processor = EmbeddingProcessor(cfg)
     vectors = processor.encode_frames(frame_paths)
-    # Pair paths with vectors
+    # Pair paths with vectors, preserving index alignment and skipping failed decodes
     paired: List[Tuple[Path, List[float]]] = []
-    for p, v in zip(frame_paths, vectors):
+    for idx, p in enumerate(frame_paths):
+        v = vectors[idx] if idx < len(vectors) else None
         if v is not None:
             paired.append((p, v))
     return paired

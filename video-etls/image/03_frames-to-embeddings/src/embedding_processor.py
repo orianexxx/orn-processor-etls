@@ -54,9 +54,11 @@ class EmbeddingProcessor:
             ).to(self.device)
             self.processor = AutoProcessor.from_pretrained(self.cfg.model_name, trust_remote_code=True)
         else:
+            # Prefer stable CLIP defaults that don't require timm/torchvision
             from transformers import CLIPModel, CLIPProcessor
-            self.model = CLIPModel.from_pretrained(self.cfg.model_name).to(self.device)
-            self.processor = CLIPProcessor.from_pretrained(self.cfg.model_name)
+            model_name = self.cfg.model_name or "openai/clip-vit-base-patch32"
+            self.model = CLIPModel.from_pretrained(model_name).to(self.device)
+            self.processor = CLIPProcessor.from_pretrained(model_name)
         self.model.eval()
         self._validate_dimension()
 
@@ -82,7 +84,7 @@ class EmbeddingProcessor:
             image_features = image_features / image_features.norm(dim=-1, keepdim=True)
             return image_features.cpu().float().numpy().tolist()
 
-    def encode_frames(self, frame_paths: List[Path]) -> List[List[float]]:
+    def encode_frames(self, frame_paths: List[Path]) -> List[Optional[List[float]]]:
         if not frame_paths:
             return []
         images: List[Image.Image] = []
@@ -94,7 +96,7 @@ class EmbeddingProcessor:
             except Exception:
                 continue
         if not images:
-            return []
+            return [None] * len(frame_paths)
         batch_size = min(self.cfg.model_batch_size, len(images))
         all_vecs: List[List[float]] = []
         for i in range(0, len(images), batch_size):
@@ -104,4 +106,5 @@ class EmbeddingProcessor:
         for i, vec in enumerate(all_vecs):
             if i < len(valid_idx):
                 out[valid_idx[i]] = vec
-        return [v for v in out if v is not None]
+        # Preserve alignment with frame_paths by returning None for failed entries
+        return out

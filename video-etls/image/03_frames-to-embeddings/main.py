@@ -73,7 +73,7 @@ def handle_message(cfg: ServiceConfig, storage: JsonStorage, body: bytes) -> Non
     platform = (data.get("platform") or "").strip()
     code = (data.get("code") or "").strip()
     job_id: Optional[str] = data.get("job_id")
-    frames_prefix = data.get("frames_prefix")
+    frames_prefix = None
 
     if not platform or not code:
         raise ValueError("platform and code are required in message")
@@ -84,13 +84,14 @@ def handle_message(cfg: ServiceConfig, storage: JsonStorage, body: bytes) -> Non
     video_id = storage.add_video(platform, code, {"job_id": job_id} if job_id else None)
     logging.info(f"Video UUID: {video_id}")
 
-    # Build S3 prefix and download
-    prefix = build_frames_prefix(platform, code, frames_prefix, cfg.s3_frames_subdir)
+    # Build canonical S3 prefix and download from there
+    prefix = build_frames_prefix(platform, code)
     downloader = S3FramesDownloader(
         bucket=cfg.s3_frames_bucket,
         region=cfg.aws_region,
         aws_access_key_id=cfg.aws_access_key,
         aws_secret_access_key=cfg.aws_secret_key,
+        endpoint_url=cfg.s3_endpoint_url,
     )
 
     frames_with_sizes = downloader.list_frames_with_sizes(prefix)
@@ -222,7 +223,12 @@ def run_service() -> None:
         logging.info(f"Device configured: {cfg.model_device}")
 
     credentials = pika.PlainCredentials(cfg.mq_user, cfg.mq_pass)
-    params = pika.ConnectionParameters(host=cfg.mq_host, port=cfg.mq_port, credentials=credentials)
+    params = pika.ConnectionParameters(
+        host=cfg.mq_host,
+        port=cfg.mq_port,
+        virtual_host=getattr(cfg, "mq_vhost", "/"),
+        credentials=credentials,
+    )
     connection = pika.BlockingConnection(params)
     channel = connection.channel()
     channel.queue_declare(queue=cfg.mq_queue, durable=True)
@@ -245,11 +251,30 @@ def run_service() -> None:
                 ch.stop_consuming()
 
     channel.basic_qos(prefetch_count=1)
-    channel.basic_consume(queue=cfg.mq_queue, on_message_callback=_callback)
 
     logging.info("Frames→Embeddings service started. Waiting for messages on '%s'...", cfg.mq_queue)
+
+    # Implement idle-exit consumption loop
     try:
-        channel.start_consuming()
+        while True:
+            method, properties, body = channel.basic_get(queue=cfg.mq_queue, auto_ack=False)
+            if method is None:
+                if cfg.exit_on_idle:
+                    logging.info("No more messages in queue. Exiting due to idle.")
+                    break
+                else:
+                    # Sleep briefly then continue polling
+                    import time as _t
+                    _t.sleep(max(0.1, float(cfg.idle_timeout_seconds)))
+                    continue
+            try:
+                _callback(channel, method, properties, body)
+            except Exception:
+                # _callback handles its own acks/nacks and exceptions
+                pass
+            if processed >= cfg.job_message_limit:
+                logging.info("Processed job_message_limit=%d. Exiting.", cfg.job_message_limit)
+                break
     finally:
         try:
             connection.close()

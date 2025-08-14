@@ -49,47 +49,32 @@ class SceneFrameProcessor:
         logger.info("[frames] Extracting frames from %s", video_path.name)
 
         fps, _ = self._get_video_properties(video_path)
+        # Derive precise time base; fallback to fps-derived seconds
+        timebase = self._get_timebase_seconds(video_path)
+        if not timebase or timebase <= 0:
+            timebase = 1.0 / fps if fps > 0 else 0.0
 
         if self.config.extract_all_frames:
             stride = max(1, int(self.config.frame_stride))
             dumped = self._ffmpeg_dump_all(video_path, tmp_dir, stride=stride)
-            kept: List[Path] = []
-            seq = 1
-            for cand in dumped:
-                ts = self._timestamp_from_pts(cand, fps)
-                dst = output_dir / f"{seq}_{ts:.2f}.png"
-                try:
-                    cand.replace(dst)
-                    kept.append(dst)
-                    seq += 1
-                except Exception:
-                    try:
-                        import shutil as _sh
-                        _sh.copyfile(cand, dst)
-                        kept.append(dst)
-                        seq += 1
-                    except Exception:
-                        continue
+            # Compute timestamps from PTS in filenames
+            pts_times = self._compute_ts_from_pts_files(dumped, timebase, fps)
+            kept: List[Path] = self._rename_dumped_with_ts(dumped, pts_times, output_dir)
+            # Ensure sequence numbers follow ascending timestamps strictly
+            kept = self._resequence_by_timestamp(output_dir)
             if tmp_dir.exists():
                 import shutil
                 shutil.rmtree(tmp_dir, ignore_errors=True)
             logger.info("[frames] Wrote %d frames", len(kept))
             return kept
 
-        # Optional scene detection path
-        dumped = self._ffmpeg_scene(video_path, tmp_dir, scene_thresh)
-        kept: List[Path] = []
-        seq = 1
-        for cand in dumped:
-            img = cv2.imread(str(cand))
-            if img is None:
-                continue
-            ts = self._timestamp_from_pts(cand, fps)
-            if self._save_if_informative(img, output_dir, ts, seq):
-                kept.append(output_dir / f"{seq}_{ts:.2f}.png")
-                seq += 1
+        # Optional scene detection path (use showinfo to get precise pts_time seconds)
+        dumped, pts_times = self._ffmpeg_scene(video_path, tmp_dir, scene_thresh)
+        kept: List[Path] = self._rename_dumped_with_ts(dumped, pts_times, output_dir)
         if len(kept) < min_frames:
             kept = self._uniform_fallback(video_path, output_dir, min_frames, existing=len(kept))
+        # Ensure final ordering is by timestamp with resequenced names
+        kept = self._resequence_by_timestamp(output_dir)
         if tmp_dir.exists():
             import shutil
             shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -98,12 +83,24 @@ class SceneFrameProcessor:
 
     # ---------- internals ----------
     @staticmethod
-    def _timestamp_from_pts(path: Path, fps: float) -> float:
-        try:
-            pts = int(path.stem)
-            return pts / fps if fps > 0 else 0.0
-        except Exception:
-            return 0.0
+    def _compute_ts_from_pts_files(dumped: List[Path], timebase_seconds: float, fps: float) -> List[float]:
+        """Compute seconds from PTS-coded filenames using time base.
+
+        If time base is invalid, fallback to fps-based approximation.
+        """
+        out: List[float] = []
+        for p in dumped:
+            try:
+                pts = int(p.stem)
+                if timebase_seconds and timebase_seconds > 0:
+                    out.append(float(pts) * timebase_seconds)
+                elif fps and fps > 0:
+                    out.append(float(pts) / float(fps))
+                else:
+                    out.append(0.0)
+            except Exception:
+                out.append(0.0)
+        return out
 
     def _ffmpeg_dump_all(self, video_path: Path, tmp_dir: Path, stride: int = 1) -> List[Path]:
         ffmpeg = which("ffmpeg")
@@ -114,7 +111,8 @@ class SceneFrameProcessor:
         vf = None
         if stride > 1:
             vf = f"select='not(mod(n\\,{stride}))'"
-        cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(video_path), "-vsync", "0", "-frame_pts", "1"]
+        # Use -frame_pts 1 to encode PTS in filenames for accurate time mapping
+        cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(video_path), "-vsync", "vfr", "-frame_pts", "1"]
         if vf:
             cmd += ["-vf", vf]
         cmd += ["-q:v", "2", pattern]
@@ -126,25 +124,73 @@ class SceneFrameProcessor:
         except subprocess.TimeoutExpired:
             logger.warning("[frames] ffmpeg dump timeout")
             return []
-        return sorted(tmp_dir.glob("*.png"), key=lambda p: int(p.stem))
+        dumped = sorted(tmp_dir.glob("*.png"), key=lambda p: int(p.stem))
+        return dumped
 
-    def _ffmpeg_scene(self, video_path: Path, tmp_dir: Path, thresh: float) -> List[Path]:
+    def _ffmpeg_scene(self, video_path: Path, tmp_dir: Path, thresh: float) -> Tuple[List[Path], List[float]]:
         ffmpeg = which("ffmpeg")
         if not ffmpeg:
             raise VideoProcessingError("ffmpeg not found in PATH")
         tmp_dir.mkdir(parents=True, exist_ok=True)
         pattern = str(tmp_dir / "%d.png")
-        select = f"select='gt(scene\\,{thresh})'"
-        cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-threads", "0", "-i", str(video_path), "-vf", select, "-vsync", "vfr", "-frame_pts", "1", "-q:v", "2", pattern]
+        # Use showinfo so we can parse pts_time directly; do not rely on -frame_pts
+        vf = f"select='gt(scene\\,{thresh})',showinfo"
+        cmd = [ffmpeg, "-hide_banner", "-loglevel", "info", "-threads", "0", "-i", str(video_path), "-vf", vf, "-vsync", "vfr", "-q:v", "2", pattern]
         try:
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
             if result.returncode != 0:
                 logger.warning("[frames] ffmpeg scene failed: %s", result.stderr)
-                return []
+                return [], []
         except subprocess.TimeoutExpired:
             logger.warning("[frames] ffmpeg scene timeout")
-            return []
-        return sorted(tmp_dir.glob("*.png"), key=lambda p: int(p.stem))
+            return [], []
+        dumped = sorted(tmp_dir.glob("*.png"), key=lambda p: int(p.stem))
+        # Parse pts_time values from showinfo output (stderr)
+        pts_times = self._extract_pts_times_from_showinfo(result.stderr)
+        # If counts mismatch, truncate to the min to preserve alignment
+        if pts_times and len(pts_times) != len(dumped):
+            m = min(len(pts_times), len(dumped))
+            pts_times = pts_times[:m]
+            dumped = dumped[:m]
+        return dumped, pts_times
+
+    @staticmethod
+    def _get_timebase_seconds(video_path: Path) -> Optional[float]:
+        """Return stream time base in seconds per tick using ffprobe.
+
+        Falls back to None when unavailable.
+        """
+        ffprobe = which("ffprobe")
+        if not ffprobe:
+            return None
+        try:
+            # Output like: 1/90000 or 1001/60000
+            cmd = [
+                ffprobe,
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=time_base",
+                "-of",
+                "csv=p=0",
+                str(video_path),
+            ]
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+            if result.returncode != 0:
+                return None
+            tb = result.stdout.strip().splitlines()[0].strip()
+            if "/" in tb:
+                num_str, den_str = tb.split("/", 1)
+                num = float(num_str)
+                den = float(den_str)
+                if den != 0:
+                    return num / den
+            # Sometimes printed as a float already
+            return float(tb)
+        except Exception:
+            return None
 
     @staticmethod
     def _get_video_properties(video_path: Path) -> Tuple[float, int]:
@@ -195,5 +241,106 @@ class SceneFrameProcessor:
                 seq += 1
         cap.release()
         return list(sorted(paths))
+
+    def _resequence_by_timestamp(self, out_dir: Path) -> List[Path]:
+        """Rename saved frames so sequence numbers strictly follow timestamp ascending.
+
+        Returns the updated, sorted list of Paths.
+        """
+        files = list(sorted(out_dir.glob("*.png")))
+        if not files:
+            return []
+
+        def _parse_ts(p: Path) -> float:
+            try:
+                name = p.stem
+                # Expect format: <seq>_<seconds>
+                parts = name.split("_", 1)
+                if len(parts) == 2:
+                    return float(parts[1])
+            except Exception:
+                pass
+            return float("inf")
+
+        items = [(p, _parse_ts(p)) for p in files]
+        # Sort by timestamp asc, then by original name for stability
+        items.sort(key=lambda t: (t[1], t[0].name))
+
+        # First move to unique temp names to avoid collisions during renames
+        temps: list[tuple[Path, Path, float]] = []
+        for idx, (p, ts) in enumerate(items):
+            tmp = out_dir / f".tmp_{idx:05d}_{p.name}"
+            try:
+                p.rename(tmp)
+            except Exception:
+                # If rename fails, leave as-is and proceed
+                tmp = p
+            temps.append((tmp, p, ts))
+
+        # Now rename temp files to final sequenced names
+        result: List[Path] = []
+        seq = 1
+        for tmp, original, ts in temps:
+            final = out_dir / f"{seq}_{(ts if ts != float('inf') else 0.0):.2f}.png"
+            seq += 1
+            try:
+                if tmp != final:
+                    tmp.rename(final)
+                result.append(final)
+            except Exception:
+                # Fallback: if rename fails, keep temp/original as-is
+                result.append(tmp if tmp.exists() else original)
+
+        return result
+
+    def _rename_dumped_with_ts(self, dumped: List[Path], pts_times: List[float], output_dir: Path) -> List[Path]:
+        """Rename dumped PNGs into output_dir with sequential numbers and accurate seconds.
+
+        If no pts_times available or lengths mismatch, fall back to 0.00 seconds.
+        """
+        output_dir.mkdir(parents=True, exist_ok=True)
+        kept: List[Path] = []
+        if not dumped:
+            return kept
+        use_ts = pts_times if pts_times and len(pts_times) == len(dumped) else None
+        # Pair and sort by timestamp ascending to avoid 0.01 then 0.00 ordering issues
+        pairs = []
+        if use_ts:
+            for i, cand in enumerate(dumped):
+                ts = max(0.0, float(use_ts[i]))
+                pairs.append((ts, i, cand))
+            pairs.sort(key=lambda t: (t[0], t[1]))
+        else:
+            for i, cand in enumerate(dumped):
+                pairs.append((0.0, i, cand))
+        for seq, (ts, _i, cand) in enumerate(pairs, start=1):
+            dst = output_dir / f"{seq}_{ts:.2f}.png"
+            try:
+                cand.replace(dst)
+            except Exception:
+                try:
+                    import shutil as _sh
+                    _sh.copyfile(cand, dst)
+                except Exception:
+                    continue
+            kept.append(dst)
+        return kept
+
+    @staticmethod
+    def _extract_pts_times_from_showinfo(stderr: str) -> List[float]:
+        """Extract pts_time values (seconds) from ffmpeg showinfo output."""
+        import re
+        pts_times: List[float] = []
+        if not stderr:
+            return pts_times
+        pattern = re.compile(r"pts_time:([0-9]+\.[0-9]+)")
+        for line in stderr.splitlines():
+            m = pattern.search(line)
+            if m:
+                try:
+                    pts_times.append(float(m.group(1)))
+                except Exception:
+                    continue
+        return pts_times
 
 

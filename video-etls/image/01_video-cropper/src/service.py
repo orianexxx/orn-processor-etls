@@ -19,7 +19,7 @@ from src.border_crop import BorderCropProcessor
 from clients.rabbitmq_client import create_client as create_mq_client
 from clients.s3_client import S3Client
 from logging_utils import StructuredLogger as CommonStructuredLogger
-from s3_paths import validate_platform_code, parse_s3_input_path, build_s3_output_path
+from s3_paths import validate_platform_code, build_s3_output_path
 
 
 # Platform and service identifiers (01 – video cropper)
@@ -230,7 +230,7 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
 
         # Normalize message into a dict if possible
         if isinstance(message, str):
-            # Try JSON first; if not JSON, treat as S3 key string
+            # Try JSON first; if not JSON, reject
             try:
                 parsed = json.loads(message)
                 if isinstance(parsed, dict):
@@ -238,7 +238,7 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
                 elif isinstance(parsed, list):
                     return process_message(parsed)
             except Exception:
-                message = {"input_s3_key": message}
+                message = {}
 
         if isinstance(message, dict):
             # Some producers embed payload under 'message' or 'data'
@@ -254,9 +254,8 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
                             message = parsed
                             break
                     except Exception:
-                        # Not JSON; assume it's an S3 key
-                        message = {"input_s3_key": embedded}
-                        break
+                        # Not JSON; ignore and continue
+                        pass
 
         # Extract aliases
         def first_key(d: Dict[str, Any], keys) -> Optional[Any]:
@@ -267,30 +266,14 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
 
         if isinstance(message, dict):
             video_id = first_key(message, ["video_id", "videoId", "id", "code"]) or "unknown"
-            input_s3_key = first_key(
-                message,
-                [
-                    "input_s3_key",
-                    "s3_input_key",
-                    "inputKey",
-                    "s3_key",
-                    "s3Key",
-                    "key",
-                    "path",
-                    "video_s3_key",
-                    "videoKey",
-                    "input",
-                ],
-            )
             job_id = first_key(message, ["job_id", "jobId", "job"]) or None
+            platform_raw = first_key(message, ["platform"]) or None
+            code_raw = first_key(message, ["code"]) or None
         else:
             video_id = "unknown"
-            input_s3_key = None
             job_id = None
-
-        # Optional: Allow override of platform and code from message
-        platform_override = message.get("platform") if isinstance(message, dict) else None
-        code_override = message.get("code") if isinstance(message, dict) else None
+            platform_raw = None
+            code_raw = None
 
         # Check if this is a retry
         retry_metadata = message.get("_retry_metadata", {}) if isinstance(message, dict) else {}
@@ -304,40 +287,17 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
             message_number=messages_processed + 1,
         )
 
-        if not input_s3_key:
-            # Derive from platform/code if provided by producer (production format)
-            if isinstance(message, dict):
-                plat_raw = message.get("platform")
-                code_raw = message.get("code")
-                if plat_raw and code_raw:
-                    try:
-                        plat, cod = validate_platform_code(str(plat_raw), str(code_raw))
-                        input_s3_key = f"{plat}/{cod}/video.mp4"
-                        message["input_s3_key"] = input_s3_key
-                        if video_id == "unknown":
-                            video_id = cod
-                        logger.info(
-                            "Derived input_s3_key from platform/code",
-                            video_id=video_id,
-                            platform=plat,
-                            code=cod,
-                            input_s3_key=input_s3_key,
-                        )
-                    except Exception:
-                        # Fall through to error path if validation fails
-                        pass
-
-        if not input_s3_key:
+        # Require platform and code
+        if not platform_raw or not code_raw:
             logger.error(
-                "Invalid message: missing input_s3_key",
+                "Invalid message: missing platform/code",
                 video_id=video_id,
                 job_id=job_id,
             )
-            # Send to DLQ with permanent failure
             if config.rabbitmq_enable_dlq:
                 mq_client.send_to_dlq(
                     data=message,
-                    failure_reason="Missing required field: input_s3_key",
+                    failure_reason="Missing required field: platform/code",
                     retry_count=config.rabbitmq_max_retries,
                     original_error="Invalid message format",
                 )
@@ -348,11 +308,11 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
         temp_dir = None
 
         try:
-            # Parse input S3 key to extract platform and code
-            # If overrides are provided in message, use them; otherwise parse from path
-            if platform_override and code_override:
+            # Validate and sanitize platform/code from message
                 try:
-                    platform, code = validate_platform_code(platform_override, code_override)
+                platform, code = validate_platform_code(str(platform_raw), str(code_raw))
+                if video_id == "unknown":
+                    video_id = code
                     logger.info(
                         "Using platform/code from message",
                         video_id=video_id,
@@ -363,33 +323,8 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
                     logger.error(
                         "Invalid platform/code in message",
                         video_id=video_id,
-                        platform=platform_override,
-                        code=code_override,
-                        error=str(e),
-                    )
-                    raise
-            else:
-                try:
-                    # Accept both legacy <platform>/<code>/video.mp4 and canonical
-                    # videos/raw/<platform>/<code>/<code>.mp4
-                    s3_key_norm = input_s3_key.strip('/')
-                    parts = s3_key_norm.split('/')
-                    if len(parts) >= 5 and parts[0] == 'videos' and parts[1] == 'raw':
-                        platform, code = validate_platform_code(parts[2], parts[3])
-                    else:
-                        platform, code = parse_s3_input_path(input_s3_key)
-                    logger.info(
-                        "Parsed platform/code from S3 path",
-                        video_id=video_id,
-                        platform=platform,
-                        code=code,
-                        s3_key=input_s3_key,
-                    )
-                except ValueError as e:
-                    logger.error(
-                        "Invalid S3 input path format",
-                        video_id=video_id,
-                        s3_key=input_s3_key,
+                    platform=platform_raw,
+                    code=code_raw,
                         error=str(e),
                     )
                     raise
@@ -397,15 +332,10 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
             # Resolve actual source key (canonical or legacy) and build output S3 key
             # If producer sent canonical path (videos/raw/<platform>/<code>/<code>.mp4),
             # use it directly; otherwise, fall back to legacy <platform>/<code>/video.mp4
-            try:
-                s3_key_norm_dl = (input_s3_key or "").strip('/')
-                parts_dl = s3_key_norm_dl.split('/') if s3_key_norm_dl else []
-                if len(parts_dl) >= 5 and parts_dl[0] == 'videos' and parts_dl[1] == 'raw':
-                    input_download_key = s3_key_norm_dl
-                else:
-                    input_download_key = f"{platform}/{code}/video.mp4"
-            except Exception:
-            input_download_key = f"{platform}/{code}/video.mp4"
+            # Build candidate input keys based on platform/code
+            default_input_key = f"{platform}/{code}/video.mp4"
+            canonical_raw_key = f"videos/raw/{platform}/{code}/{code}.mp4"
+            candidate_input_keys = [default_input_key, canonical_raw_key]
 
             output_s3_key = build_s3_output_path(platform, code, "video.mp4")
             logger.info(
@@ -418,21 +348,38 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
             temp_dir = tempfile.mkdtemp(prefix=f"video_{video_id}_", dir=config.tmp_dir)
             temp_path = Path(temp_dir)
 
-            # Download from S3 oriane-contents bucket
-            local_path = temp_path / f"{video_id}_{Path(input_s3_key).name}"
+            # Download from S3 oriane-contents bucket: try candidates until one works
+            local_path = temp_path / f"{video_id}_video.mp4"
 
+            download_success = False
+            last_error = None
+            for input_download_key in candidate_input_keys:
+                try:
             logger.info(
                 "Downloading video from S3",
                 video_id=video_id,
                 s3_key=input_download_key,
                 local_path=str(local_path),
             )
-
             s3_download_client.download_file(
                 bucket=input_bucket,
                 key=input_download_key,
                 local_path=str(local_path),
             )
+                    download_success = True
+                    break
+                except Exception as e:
+                    last_error = e
+                    logger.warning(
+                        "Input key not found or failed, trying next",
+                        video_id=video_id,
+                        s3_key=input_download_key,
+                        error=str(e),
+                    )
+                    continue
+
+            if not download_success:
+                raise last_error or FileNotFoundError("No valid input key could be downloaded")
 
             logger.info("Download completed", video_id=video_id, file_size=local_path.stat().st_size)
 
@@ -510,7 +457,6 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
                     "platform": platform,
                     "code": code,
                     "cropped_s3_key": result["s3_key"],
-                    "original_s3_key": input_s3_key,
                 }
                 _ = next_message  # reserved for future use
             else:
@@ -566,7 +512,8 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
 
     try:
         logger.info("Starting message consumption", queue=config.rabbitmq_queue)
-        mq_client.consume_messages(process_message)
+        # Exit when idle to allow pods to terminate when queue is empty
+        mq_client.consume_messages(process_message, exit_on_idle=True)
     except KeyboardInterrupt as e:
         if "Message limit reached" in str(e):
             logger.info("Job completed successfully", messages_processed=messages_processed)

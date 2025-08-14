@@ -55,21 +55,35 @@ def process_video(
     result: Dict[str, Any] = {"input": str(input_path), "status": "failed", "frames": [], "error": None}
 
     try:
+        # Proactively clear any existing outputs for this platform/code to avoid mixing old/new
+        prefix = f"{platform}/{code}/"
+        try:
+            if s3_upload.prefix_exists(output_bucket, prefix):
+                logger.info("Clearing existing output prefix before reprocessing", prefix=prefix)
+                s3_upload.delete_prefix(output_bucket, prefix)
+        except Exception as _e:
+            # Proceed even if cleanup fails; uploads will overwrite by key
+            pass
+
         frames = processor.extract_frames(input_path, output_dir)
         if deduper:
             frames = deduper.remove_duplicates(sorted(frames))
 
         uploaded: List[str] = []
-        seq = 1
-        for frame_path in sorted(frames):
+        # Sort frames by timestamp ascending to keep sequence aligned with time
+        sortable: List[Tuple[float, Path]] = []
+        for frame_path in frames:
             try:
                 ts = float(frame_path.stem.split("_")[1])
             except Exception:
                 ts = 0.0
+            sortable.append((ts, frame_path))
+        sortable.sort(key=lambda t: (t[0], t[1].name))
+
+        for seq, (ts, frame_path) in enumerate(sortable, start=1):
             key = build_frame_key(platform, code, seq, ts)
             s3_upload.upload_file(local_path=str(frame_path), bucket=output_bucket, key=key)
             uploaded.append(key)
-            seq += 1
         result["frames"] = uploaded
         result["status"] = "success"
         logger.info("Frames uploaded", video_id=video_id, count=len(uploaded))
@@ -95,6 +109,16 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
         sys.exit(1)
     deduper = DeduplicationProcessor(config) if config.enable_dedup else None
 
+    # Log effective processing configuration for visibility
+    logger.info(
+        "Processing config",
+        min_frames=config.min_frames,
+        scene_thresh=config.scene_thresh,
+        extract_all_frames=config.extract_all_frames,
+        frame_stride=config.frame_stride,
+        enable_dedup=config.enable_dedup,
+    )
+
     mq_client = create_mq_client(
         host=config.rabbitmq_host,
         protocol=getattr(config, "rabbitmq_protocol", None),
@@ -103,11 +127,11 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
         username=config.rabbitmq_username,
         password=config.rabbitmq_password,
         queue_name=config.rabbitmq_queue,
-        # Disable DLQ for this ETL to avoid losing messages when DLQ infra is not provisioned
-        enable_dlq=False,
+        # Honor service configuration for DLQ usage
+        enable_dlq=config.rabbitmq_enable_dlq,
         dlq_name=config.rabbitmq_dlq_name,
         dlq_exchange=config.rabbitmq_dlq_exchange,
-        max_retries=0,
+        max_retries=config.rabbitmq_max_retries,
         retry_ttl_base=config.rabbitmq_retry_ttl_base,
         retry_ttl_multiplier=config.rabbitmq_retry_ttl_multiplier,
         retry_ttl_max=config.rabbitmq_retry_ttl_max,
@@ -218,28 +242,12 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
             messages_processed += 1
             return
 
-        # Prefer explicit cropped key if producer provided one; otherwise fall back
-        explicit_key = None
-        try:
-            explicit_key = message.get("cropped_s3_key") or message.get("input_s3_key") or message.get("s3_key")
-            if isinstance(explicit_key, str):
-                explicit_key = explicit_key.strip().lstrip('/') or None
-        except Exception:
-            explicit_key = None
-
+        # Build candidate keys strictly from platform/code
         default_key = f"{platform}/{code}/video.mp4"
         alt_processed_key = f"videos/processed/{platform}/{code}/{code}_cropped.mp4"
 
-        # Build candidate keys to try in order
-        candidate_keys = []
-        if explicit_key:
-            candidate_keys.append(explicit_key)
-        candidate_keys.append(default_key)
-        candidate_keys.append(alt_processed_key)
-
-        # De-duplicate while preserving order
-        seen = set()
-        candidate_keys = [k for k in candidate_keys if not (k in seen or seen.add(k))]
+        # Try canonical first, then legacy-processed path
+        candidate_keys = [default_key, alt_processed_key]
 
         logger.info("Message received", video_id=video_id, job_id=job_id, platform=platform, code=code)
 
@@ -293,6 +301,25 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
             if res["status"] != "success":
                 raise RuntimeError(res.get("error") or "Unknown frame processing error")
 
+        except S3FileNotFoundError as e:
+            # Explicitly route missing-input cases to DLQ and continue without requeueing
+            logger.error(
+                "Input video not found for message",
+                video_id=video_id,
+                platform=platform,
+                code=code,
+                error=str(e),
+            )
+            if config.rabbitmq_enable_dlq:
+                # Send directly to DLQ (or permanent DLQ) and do not requeue
+                mq_client.send_to_dlq(
+                    data=message,
+                    failure_reason="Input video not found",
+                    retry_count=config.rabbitmq_max_retries,
+                    original_error=str(e),
+                )
+            messages_processed += 1
+            return
         except Exception as e:
             logger.error("Failed to process message", video_id=video_id, error=str(e), traceback=traceback.format_exc())
             # On failure, let DLQ policy handle via consumer retry (already acked in client)
@@ -316,7 +343,8 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
 
     try:
         logger.info("Starting message consumption", queue=config.rabbitmq_queue)
-        mq_client.consume_messages(handle_message)
+        # Exit when idle to allow pods to terminate when queue is empty
+        mq_client.consume_messages(handle_message, exit_on_idle=True)
     except KeyboardInterrupt as e:
         if "Message limit reached" in str(e):
             logger.info("Job completed successfully", messages_processed=messages_processed)

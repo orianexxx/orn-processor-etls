@@ -412,6 +412,7 @@ class RabbitMQClient:
         callback: Callable[[Any], None],
         auto_ack: bool = False,
         idle_timeout_seconds: float = 5.0,
+        exit_on_idle: bool = False,
     ) -> None:
         """Start consuming messages with a callback.
         
@@ -438,9 +439,14 @@ class RabbitMQClient:
                 # Inactivity tick
                 if method is None:
                     if time.time() - last_activity >= idle_timeout_seconds:
-                        logger.warning(
-                            f"No messages received for {idle_timeout_seconds}s - exiting consumption"
-                        )
+                        if exit_on_idle:
+                            logger.info(
+                                f"No more messages (idle {idle_timeout_seconds}s). Exiting."
+                            )
+                        else:
+                            logger.warning(
+                                f"No messages received for {idle_timeout_seconds}s - exiting consumption"
+                            )
                         # Cancel consumer and break
                         try:
                             self.channel.cancel()

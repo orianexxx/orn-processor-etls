@@ -26,6 +26,11 @@ def main(messages_path: str) -> None:
     conn = pika.BlockingConnection(params)
     ch = conn.channel()
     ch.queue_declare(queue=queue, durable=True)
+    # Ensure a clean queue so the consumer processes exactly our test messages
+    try:
+        ch.queue_purge(queue)
+    except Exception:
+        pass
 
     count = 0
     for msg in data:
