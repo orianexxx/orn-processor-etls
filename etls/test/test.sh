@@ -10,7 +10,11 @@ set -euo pipefail
 # - Streams logs until all ETLs finish
 
 SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
-REPO_ROOT="$(readlink -f "$SCRIPT_DIR/../../..")"
+if command -v git >/dev/null 2>&1 && git -C "$SCRIPT_DIR" rev-parse --show-toplevel >/dev/null 2>&1; then
+  REPO_ROOT="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)"
+else
+  REPO_ROOT="$(readlink -f "$SCRIPT_DIR/../..")"
+fi
 MESSAGES_PATH="$SCRIPT_DIR/test_messages.json"
 LIMIT="${LIMIT:-3}"
 
@@ -214,4 +218,3 @@ PY
 }
 
 main "$@"
-

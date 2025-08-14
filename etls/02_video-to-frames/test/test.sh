@@ -3,7 +3,11 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
-REPO_ROOT="$(readlink -f "$SCRIPT_DIR/../../..")"
+if command -v git >/dev/null 2>&1 && git -C "$SCRIPT_DIR" rev-parse --show-toplevel >/dev/null 2>&1; then
+  REPO_ROOT="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)"
+else
+  REPO_ROOT="$(readlink -f "$SCRIPT_DIR/../..")"
+fi
 SERVICE_DIR_IN_IMG="/app/etls/02_video-to-frames"
 TEST_DIR_HOST="$SCRIPT_DIR"
 TEST_MESSAGES_JSON="$TEST_DIR_HOST/test_messages.json"

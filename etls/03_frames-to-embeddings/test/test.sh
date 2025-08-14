@@ -22,15 +22,14 @@ if [[ -f "$ENV_FILE" ]]; then
   echo "[e2e] Loaded env from $ENV_FILE"
 fi
 
-# Prefer local Qdrant for tests unless explicitly opted out (or an explicit URL is provided)
+# Prefer local Qdrant for tests unless explicitly opted out, even if QDRANT_URL is set in env.
 # This avoids accidentally using production/remote Qdrant settings from .env during local E2E runs.
-if [[ -z "${QDRANT_URL:-}" ]]; then
-  if [[ "${USE_LOCAL_QDRANT:-1}" == "1" || "${USE_LOCAL_QDRANT:-}" =~ ^(true|yes|on)$ ]]; then
-    export QDRANT_HOST="127.0.0.1"
-    # Respect an explicitly provided port, otherwise default to 6333
-    export QDRANT_PORT="${QDRANT_PORT:-6333}"
-    export QDRANT_HTTP_PORT="${QDRANT_HTTP_PORT:-$QDRANT_PORT}"
-  fi
+if [[ "${USE_LOCAL_QDRANT:-1}" == "1" || "${USE_LOCAL_QDRANT:-}" =~ ^(true|yes|on)$ ]]; then
+  unset QDRANT_URL
+  export QDRANT_HOST="127.0.0.1"
+  # Respect an explicitly provided port, otherwise default to 6333
+  export QDRANT_PORT="${QDRANT_PORT:-6333}"
+  export QDRANT_HTTP_PORT="${QDRANT_HTTP_PORT:-$QDRANT_PORT}"
 fi
 
 # RabbitMQ connection
