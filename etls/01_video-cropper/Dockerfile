@@ -19,21 +19,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ARG SERVICE_DIR="."
 ENV SERVICE_DIR=${SERVICE_DIR}
 
-# Copy Poetry project file and resolve dependencies (no lock file required)
+# Copy Poetry project files and export dependencies
 COPY ${SERVICE_DIR}/pyproject.toml .
+COPY ${SERVICE_DIR}/poetry.lock* .
 RUN pip install --no-cache-dir poetry \
     && poetry self add poetry-plugin-export \
     && poetry export -f requirements.txt --without-hashes -o /tmp/requirements.txt \
     && pip install --no-cache-dir -r /tmp/requirements.txt \
     && rm -f /tmp/requirements.txt
 
-# Copy the entire repository (so we can build from repo root)
+# Copy the service code (supports building from repo root via SERVICE_DIR)
 COPY . .
 
-# If building from repo root as context, copy shared utils into place
-# This is a no-op when not present
-RUN if [ -d "/app/video-etls/utils/py" ] && [ ! -d "/app/utils/py" ]; then \
-      mkdir -p /app/utils && cp -r /app/video-etls/utils/py /app/utils/py; \
+# If building from repo root as context, copy shared utils into place (new path)
+RUN if [ -d "/app/etls/utils/py" ] && [ ! -d "/app/utils/py" ]; then \
+      mkdir -p /app/utils && cp -r /app/etls/utils/py /app/utils/py; \
     fi
 
 # Switch working directory to the service directory (root if SERVICE_DIR='.')
@@ -42,7 +42,7 @@ WORKDIR /app/$SERVICE_DIR
 # Ensure Python can import the service package by default
 ENV PYTHONPATH=/app/$SERVICE_DIR:/app:/app/utils/py
 
-# Expose the port the app runs on (if any service endpoint is used)
+# Expose the port the app runs on
 EXPOSE 8000
 
 # Default command: run the ETL service

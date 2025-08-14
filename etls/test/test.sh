@@ -20,9 +20,9 @@ IMG_ETL02="orn-etl-video-to-frames-py:latest"
 IMG_ETL03="orn-etl-frames-to-embeddings-py:latest"
 
 # Service workdirs inside images
-WD_ETL01="/app/video-etls/image/01_video-cropper"
-WD_ETL02="/app/video-etls/image/02_video-to-frames"
-WD_ETL03="/app/video-etls/image/03_frames-to-embeddings"
+WD_ETL01="/app/etls/01_video-cropper"
+WD_ETL02="/app/etls/02_video-to-frames"
+WD_ETL03="/app/etls/03_frames-to-embeddings"
 
 # RabbitMQ connection
 RABBITMQ_HOST="${RABBITMQ_HOST:-127.0.0.1}"
@@ -129,48 +129,48 @@ PY
 
   # 3) Build images
   log "Building ETL images..."
-  docker build -t "$IMG_ETL01" -f "$REPO_ROOT/video-etls/image/01_video-cropper/Dockerfile" \
-    --build-arg SERVICE_DIR="video-etls/image/01_video-cropper" "$REPO_ROOT" >/dev/null
-  docker build -t "$IMG_ETL02" -f "$REPO_ROOT/video-etls/image/02_video-to-frames/Dockerfile" \
-    --build-arg SERVICE_DIR="video-etls/image/02_video-to-frames" "$REPO_ROOT" >/dev/null
-  docker build -t "$IMG_ETL03" -f "$REPO_ROOT/video-etls/image/03_frames-to-embeddings/Dockerfile" \
-    --build-arg SERVICE_DIR="video-etls/image/03_frames-to-embeddings" "$REPO_ROOT" >/dev/null
+  docker build -t "$IMG_ETL01" -f "$REPO_ROOT/etls/01_video-cropper/Dockerfile" \
+    --build-arg SERVICE_DIR="etls/01_video-cropper" "$REPO_ROOT" >/dev/null
+  docker build -t "$IMG_ETL02" -f "$REPO_ROOT/etls/02_video-to-frames/Dockerfile" \
+    --build-arg SERVICE_DIR="etls/02_video-to-frames" "$REPO_ROOT" >/dev/null
+  docker build -t "$IMG_ETL03" -f "$REPO_ROOT/etls/03_frames-to-embeddings/Dockerfile" \
+    --build-arg SERVICE_DIR="etls/03_frames-to-embeddings" "$REPO_ROOT" >/dev/null
 
   # 4) Start ETLs concurrently
   log "Starting ETL containers..."
   docker rm -f etl01 etl02 etl03 >/dev/null 2>&1 || true
 
   docker run -d --name etl01 --network host \
-    --env-file "$REPO_ROOT/video-etls/image/01_video-cropper/config/.env" \
+    --env-file "$REPO_ROOT/etls/01_video-cropper/config/.env" \
     -w "$WD_ETL01" \
     -e PYTHONPATH="$WD_ETL01:/app:/app/utils/py" \
     -e RABBITMQ_HOST="$RABBITMQ_HOST" -e RABBITMQ_PORT="$RABBITMQ_PORT" -e RABBITMQ_VHOST="$RABBITMQ_VHOST" \
     -e RABBITMQ_USERNAME="$RABBITMQ_USERNAME" -e RABBITMQ_PASSWORD="$RABBITMQ_PASSWORD" \
     -e RABBITMQ_QUEUE="$Q1" -e RABBITMQ_NEXT_QUEUE="$Q2" -e DLQ_ENABLED=false \
     -e JOB_MESSAGE_LIMIT="$MSGS" \
-    -v "$REPO_ROOT/video-etls/image/01_video-cropper/config:$WD_ETL01/config:ro" \
+    -v "$REPO_ROOT/etls/01_video-cropper/config:$WD_ETL01/config:ro" \
     "$IMG_ETL01" python3 main.py --log-level INFO --message-limit "$MSGS" >/dev/null
 
   docker run -d --name etl02 --network host \
-    --env-file "$REPO_ROOT/video-etls/image/02_video-to-frames/config/.env" \
+    --env-file "$REPO_ROOT/etls/02_video-to-frames/config/.env" \
     -w "$WD_ETL02" \
     -e PYTHONPATH="$WD_ETL02:/app:/app/utils/py" \
     -e RABBITMQ_HOST="$RABBITMQ_HOST" -e RABBITMQ_PORT="$RABBITMQ_PORT" -e RABBITMQ_VHOST="$RABBITMQ_VHOST" \
     -e RABBITMQ_USERNAME="$RABBITMQ_USERNAME" -e RABBITMQ_PASSWORD="$RABBITMQ_PASSWORD" \
     -e RABBITMQ_QUEUE="$Q2" -e RABBITMQ_NEXT_QUEUE="$Q3" -e DLQ_ENABLED=false \
     -e JOB_MESSAGE_LIMIT="$MSGS" \
-    -v "$REPO_ROOT/video-etls/image/02_video-to-frames/config:$WD_ETL02/config:ro" \
+    -v "$REPO_ROOT/etls/02_video-to-frames/config:$WD_ETL02/config:ro" \
     "$IMG_ETL02" python3 main.py --log-level INFO --message-limit "$MSGS" >/dev/null
 
   docker run -d --name etl03 --network host \
-    --env-file "$REPO_ROOT/video-etls/image/03_frames-to-embeddings/config/.env" \
+    --env-file "$REPO_ROOT/etls/03_frames-to-embeddings/config/.env" \
     -w "$WD_ETL03" \
     -e PYTHONPATH="$WD_ETL03:/app:/app/utils/py" \
     -e RABBITMQ_HOST="$RABBITMQ_HOST" -e RABBITMQ_PORT="$RABBITMQ_PORT" -e RABBITMQ_VHOST="$RABBITMQ_VHOST" \
     -e RABBITMQ_USERNAME="$RABBITMQ_USERNAME" -e RABBITMQ_PASSWORD="$RABBITMQ_PASSWORD" \
     -e RABBITMQ_QUEUE="$Q3" \
     -e JOB_MESSAGE_LIMIT="$MSGS" -e EXIT_ON_IDLE=1 \
-    -v "$REPO_ROOT/video-etls/image/03_frames-to-embeddings/config:$WD_ETL03/config:ro" \
+    -v "$REPO_ROOT/etls/03_frames-to-embeddings/config:$WD_ETL03/config:ro" \
     "$IMG_ETL03" python3 main.py >/dev/null
 
   # 5) Publish messages to first queue

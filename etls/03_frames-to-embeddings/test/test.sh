@@ -3,8 +3,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
-REPO_ROOT="$(readlink -f "$SCRIPT_DIR/../../../..")"
-SERVICE_DIR_IN_IMG="/app/video-etls/image/03_frames-to-embeddings"
+REPO_ROOT="$(readlink -f "$SCRIPT_DIR/../../..")"
+SERVICE_DIR_IN_IMG="/app/etls/03_frames-to-embeddings"
 TEST_DIR_HOST="$SCRIPT_DIR"
 TEST_MESSAGES_JSON="$TEST_DIR_HOST/test_messages.json"
 
@@ -13,7 +13,7 @@ IMAGE_NAME="${IMAGE_NAME:-orn-etl-frames-to-embeddings-py:latest}"
 export FRAMES_TO_EMBEDDINGS_IMAGE="$IMAGE_NAME"
 
 # Optionally load service .env to export AWS and other vars to host env
-ENV_FILE="$REPO_ROOT/video-etls/image/03_frames-to-embeddings/config/.env"
+ENV_FILE="$REPO_ROOT/etls/03_frames-to-embeddings/config/.env"
 if [[ -f "$ENV_FILE" ]]; then
   set -a
   # shellcheck disable=SC1090
@@ -79,13 +79,13 @@ fi
 echo "[e2e] Building Docker image..."
 if [[ "${DOCKER_TEST_VERBOSE:-0}" == "1" || "${DOCKER_TEST_VERBOSE:-}" =~ ^(true|yes)$ ]]; then
   docker build -t "$IMAGE_NAME" \
-    -f "$REPO_ROOT/video-etls/image/03_frames-to-embeddings/Dockerfile" \
-    --build-arg SERVICE_DIR="video-etls/image/03_frames-to-embeddings" \
+    -f "$REPO_ROOT/etls/03_frames-to-embeddings/Dockerfile" \
+    --build-arg SERVICE_DIR="etls/03_frames-to-embeddings" \
     "$REPO_ROOT"
 else
   docker build -t "$IMAGE_NAME" \
-    -f "$REPO_ROOT/video-etls/image/03_frames-to-embeddings/Dockerfile" \
-    --build-arg SERVICE_DIR="video-etls/image/03_frames-to-embeddings" \
+    -f "$REPO_ROOT/etls/03_frames-to-embeddings/Dockerfile" \
+    --build-arg SERVICE_DIR="etls/03_frames-to-embeddings" \
     "$REPO_ROOT" >/dev/null
 fi
 
@@ -194,7 +194,7 @@ PY
 
 # 3) Run pytest-driven E2E which will publish, consume, and verify
 export TEST_MESSAGES_PATH="$TMP_MSGS"
-pytest -vv "$REPO_ROOT/video-etls/image/03_frames-to-embeddings/test/docker_e2e_test.py" -k e2e -s
+pytest -vv "$REPO_ROOT/etls/03_frames-to-embeddings/test/docker_e2e_test.py" -k e2e -s
 
 
 

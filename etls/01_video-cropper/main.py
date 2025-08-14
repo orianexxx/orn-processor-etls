@@ -15,12 +15,14 @@ from config.config import ServiceConfig
 from pathlib import Path as _Path
 import sys as _sys
 
-# Ensure shared utils are importable (video-etls/utils/py)
-_project_root = _Path(__file__).parent.parent
+# Ensure shared utils are importable (etls/utils/py)
+_service_dir = _Path(__file__).parent
+_etls_root = _service_dir.parent
+_repo_root = _etls_root.parent
 _candidate_utils = [
-	_project_root / "utils" / "py",
-	_project_root.parent / "utils" / "py",
-	_project_root.parent.parent / "utils" / "py",
+	_etls_root / "utils" / "py",
+	_repo_root / "etls" / "utils" / "py",
+	_repo_root / "utils" / "py",
 ]
 for _p in _candidate_utils:
 	if _p.exists():

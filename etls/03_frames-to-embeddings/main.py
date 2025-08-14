@@ -17,9 +17,22 @@ from qdrant_client import QdrantClient
 from qdrant_client.http.models import Distance, VectorParams, PointStruct
 from qdrant_client.http.exceptions import UnexpectedResponse
 
-# ----------------------------------------------------------------------------
-
 from config.config import ServiceConfig
+
+# Ensure shared utils may be importable if ever needed (keep consistent path)
+_service_dir = Path(__file__).parent
+_etls_root = _service_dir.parent
+_repo_root = _etls_root.parent
+import sys as _sys
+_candidate_utils = [
+	_etls_root / "utils" / "py",
+	_repo_root / "etls" / "utils" / "py",
+	_repo_root / "utils" / "py",
+]
+for _p in _candidate_utils:
+	if _p.exists():
+		_sys.path.insert(0, str(_p))
+		break
 
 from src.embedding_job import (
     S3FramesDownloader,

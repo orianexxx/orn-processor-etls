@@ -29,15 +29,15 @@ RUN pip install --no-cache-dir poetry \
 # Copy the entire repository (so we can build from repo root)
 COPY . .
 
-# If building from repo root as context, copy shared utils into place
-RUN if [ -d "/app/video-etls/utils/py" ] && [ ! -d "/app/utils/py" ]; then \
-      mkdir -p /app/utils && cp -r /app/video-etls/utils/py /app/utils/py; \
+# If building from repo root as context, copy shared utils into place (new path)
+RUN if [ -d "/app/etls/utils/py" ] && [ ! -d "/app/utils/py" ]; then \
+      mkdir -p /app/utils && cp -r /app/etls/utils/py /app/utils/py; \
     fi
 
-# Provide a stable path when building from the video-etls/ directory
-# so tests/workflows that expect /app/video-etls/... keep working.
-RUN if [ -d "/app/image" ] && [ ! -d "/app/video-etls" ]; then \
-      mkdir -p /app/video-etls && ln -s /app/image /app/video-etls/image; \
+# Provide a stable path when building from the etls/ directory
+# so tests/workflows that expect /app/etls/... keep working.
+RUN if [ -d "/app/etls" ] && [ ! -d "/app/video-etls" ]; then \
+      true; \
     fi
 
 # Switch working directory to the service directory (root if SERVICE_DIR='.')

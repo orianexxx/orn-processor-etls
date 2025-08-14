@@ -13,11 +13,14 @@ import sys
 from config.config import ServiceConfig
 from dotenv import load_dotenv
 
-# Ensure shared utils are importable (video-etls/utils/py)
-project_root = Path(__file__).parent
+# Ensure shared utils are importable (etls/utils/py)
+service_dir = Path(__file__).parent
+etls_root = service_dir.parent
+repo_root = etls_root.parent
 candidate_utils_paths = [
-	project_root / "utils" / "py",
-	project_root.parent.parent.parent / "utils" / "py",
+	etls_root / "utils" / "py",
+	repo_root / "etls" / "utils" / "py",
+	repo_root / "utils" / "py",
 ]
 for p in candidate_utils_paths:
 	if p.exists():

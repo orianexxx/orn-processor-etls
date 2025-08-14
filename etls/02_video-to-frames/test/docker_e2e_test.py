@@ -11,7 +11,7 @@ import pytest
 
 # Image and container runtime settings
 IMAGE_NAME = os.getenv("VIDEO_TO_FRAMES_IMAGE", "orn-etl-video-to-frames-py:latest")
-SERVICE_WORKDIR = "/app/video-etls/image/02_video-to-frames"
+SERVICE_WORKDIR = "/app/etls/02_video-to-frames"
 PYTHONPATH_ENV = f"PYTHONPATH={SERVICE_WORKDIR}:/app:/app/utils/py"
 VERBOSE = os.getenv("DOCKER_TEST_VERBOSE", "0").lower() in {"1", "true", "yes"}
 

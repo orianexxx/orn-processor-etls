@@ -3,14 +3,14 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
-REPO_ROOT="$(readlink -f "$SCRIPT_DIR/../../../..")"
-SERVICE_DIR_IN_IMG="/app/video-etls/image/02_video-to-frames"
+REPO_ROOT="$(readlink -f "$SCRIPT_DIR/../../..")"
+SERVICE_DIR_IN_IMG="/app/etls/02_video-to-frames"
 TEST_DIR_HOST="$SCRIPT_DIR"
 TEST_MESSAGES_JSON="$TEST_DIR_HOST/test_messages.json"
 IMAGE_NAME="${IMAGE_NAME:-orn-etl-video-to-frames-py:latest}"
 
 # Load service .env so this script and docker runs inherit settings
-ENV_FILE="$REPO_ROOT/video-etls/image/02_video-to-frames/config/.env"
+ENV_FILE="$REPO_ROOT/etls/02_video-to-frames/config/.env"
 if [[ -f "$ENV_FILE" ]]; then
   set -a
   # shellcheck disable=SC1090
@@ -42,8 +42,8 @@ echo "[e2e] RabbitMQ: $RABBITMQ_USERNAME@$RABBITMQ_HOST:$RABBITMQ_PORT vhost=$RA
 # 0) Build the Docker image (always rebuild to ensure latest)
 echo "[e2e] Building Docker image..."
 docker build -t "$IMAGE_NAME" \
-  -f "$REPO_ROOT/video-etls/image/02_video-to-frames/Dockerfile" \
-  --build-arg SERVICE_DIR="video-etls/image/02_video-to-frames" \
+  -f "$REPO_ROOT/etls/02_video-to-frames/Dockerfile" \
+  --build-arg SERVICE_DIR="etls/02_video-to-frames" \
   "$REPO_ROOT" >/dev/null
 
 # 1) Ensure RabbitMQ is up
@@ -71,7 +71,7 @@ if [[ "${E2E_SEED_INPUTS:-0}" == "1" ]]; then
     -e PYTHONPATH="$SERVICE_DIR_IN_IMG:/app:/app/utils/py" \
     -e DLQ_ENABLED=false \
     -v "$TEST_DIR_HOST:/data:ro" \
-    -v "$REPO_ROOT/video-etls/image/02_video-to-frames/config:$SERVICE_DIR_IN_IMG/config:ro" \
+    -v "$REPO_ROOT/etls/02_video-to-frames/config:$SERVICE_DIR_IN_IMG/config:ro" \
     "$IMAGE_NAME" sh -c '
       python3 - "$@" <<"PY"
 import os, sys, subprocess, json
@@ -138,7 +138,7 @@ PUBLISHED_COUNT=$(docker run --rm --network host \
   -e RABBITMQ_USERNAME="$RABBITMQ_USERNAME" \
   -e RABBITMQ_PASSWORD="$RABBITMQ_PASSWORD" \
   -e RABBITMQ_QUEUE="$RABBITMQ_QUEUE" \
-  -v "$REPO_ROOT/video-etls/image/02_video-to-frames/config:$SERVICE_DIR_IN_IMG/config:ro" \
+  -v "$REPO_ROOT/etls/02_video-to-frames/config:$SERVICE_DIR_IN_IMG/config:ro" \
   -v "$TEST_DIR_HOST:/data:ro" \
   "$IMAGE_NAME" python3 test/docker_e2e_publish.py /data/test_messages.json)
 
@@ -163,7 +163,7 @@ docker run --rm --network host \
   -e RABBITMQ_USERNAME="$RABBITMQ_USERNAME" \
   -e RABBITMQ_PASSWORD="$RABBITMQ_PASSWORD" \
   -e RABBITMQ_QUEUE="$RABBITMQ_QUEUE" \
-  -v "$REPO_ROOT/video-etls/image/02_video-to-frames/config:$SERVICE_DIR_IN_IMG/config:ro" \
+  -v "$REPO_ROOT/etls/02_video-to-frames/config:$SERVICE_DIR_IN_IMG/config:ro" \
   "$IMAGE_NAME" python3 main.py --config config/.env --log-level INFO --message-limit "$PUBLISHED_COUNT"
 
 # 5) Verify outputs exist in S3
@@ -173,7 +173,7 @@ VERIFIED_COUNT=$(docker run --rm --network host \
   -e PYTHONPATH="$SERVICE_DIR_IN_IMG:/app:/app/utils/py" \
   -e VERIFY_RETRIES="$VERIFY_RETRIES" \
   -e VERIFY_RETRY_DELAY_SECS="$VERIFY_RETRY_DELAY_SECS" \
-  -v "$REPO_ROOT/video-etls/image/02_video-to-frames/config:$SERVICE_DIR_IN_IMG/config:ro" \
+  -v "$REPO_ROOT/etls/02_video-to-frames/config:$SERVICE_DIR_IN_IMG/config:ro" \
   -v "$TEST_DIR_HOST:/data:ro" \
   "$IMAGE_NAME" python3 test/docker_e2e_verify.py /data/test_messages.json)
 

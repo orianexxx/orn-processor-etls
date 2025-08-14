@@ -11,7 +11,7 @@ from typing import List
 import pytest
 
 IMAGE_NAME = os.getenv("FRAMES_TO_EMBEDDINGS_IMAGE", "orn-etl-frames-to-embeddings-py:latest")
-SERVICE_WORKDIR = "/app/video-etls/image/03_frames-to-embeddings"
+SERVICE_WORKDIR = "/app/etls/03_frames-to-embeddings"
 PYTHONPATH_ENV = f"PYTHONPATH={SERVICE_WORKDIR}:/app:/app/utils/py"
 QDRANT_URL = os.getenv("QDRANT_URL", "http://localhost:6333")
 QDRANT_API_KEY = os.getenv("QDRANT_API_KEY")
