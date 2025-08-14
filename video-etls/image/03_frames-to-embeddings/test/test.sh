@@ -29,25 +29,51 @@ RABBITMQ_PORT="${RABBITMQ_PORT:-5672}"
 # Qdrant connection (derive from QDRANT_URL if provided)
 QDRANT_HOST="${QDRANT_HOST:-127.0.0.1}"
 QDRANT_HTTP_PORT="${QDRANT_HTTP_PORT:-6333}"
+# Internal TCP port for connectivity checks (may differ from display)
+QDRANT_TCP_PORT="$QDRANT_HTTP_PORT"
 if [[ -n "${QDRANT_URL:-}" ]]; then
   # Parse host and port from URL using python for reliability
   read -r QH QP < <(python3 - <<'PY'
-import os, sys
+import os
 from urllib.parse import urlparse
-u = os.environ.get('QDRANT_URL','')
+u = os.environ.get('QDRANT_URL','').strip()
 p = urlparse(u)
 host = p.hostname or ''
-port = p.port or (6333 if (p.scheme or '').startswith('http') else '')
+if p.port:
+    port = p.port
+else:
+    if (p.scheme or '').lower() == 'https':
+        port = 443
+    elif (p.scheme or '').lower() == 'http':
+        port = 80
+    else:
+        port = 6333
 print(host or '')
 print(port or '')
 PY
 )
   if [[ -n "$QH" ]]; then QDRANT_HOST="$QH"; fi
-  if [[ -n "$QP" ]]; then QDRANT_HTTP_PORT="$QP"; fi
+  if [[ -n "$QP" ]]; then QDRANT_HTTP_PORT="$QP"; QDRANT_TCP_PORT="$QP"; fi
+else
+  # Sanitize QDRANT_HOST if provided with scheme and/or trailing slash
+  if [[ -n "${QDRANT_HOST:-}" ]]; then
+    QDRANT_HOST="${QDRANT_HOST#http://}"
+    QDRANT_HOST="${QDRANT_HOST#https://}"
+    QDRANT_HOST="${QDRANT_HOST%/}"
+  fi
+  # If QDRANT_PORT is explicitly set in env, prefer it for the TCP check
+  if [[ -n "${QDRANT_PORT:-}" ]]; then
+    QDRANT_HTTP_PORT="$QDRANT_PORT"
+    QDRANT_TCP_PORT="$QDRANT_PORT"
+  fi
 fi
 
 echo "[e2e] Using image: $IMAGE_NAME"
-echo "[e2e] RabbitMQ: ${RABBITMQ_HOST}:${RABBITMQ_PORT} | Qdrant: ${QDRANT_HOST}:${QDRANT_HTTP_PORT}"
+if [[ -n "${QDRANT_URL:-}" ]]; then
+  echo "[e2e] Qdrant: ${QDRANT_URL}"
+else
+  echo "[e2e] RabbitMQ: ${RABBITMQ_HOST}:${RABBITMQ_PORT} | Qdrant: ${QDRANT_HOST}:${QDRANT_HTTP_PORT}"
+fi
 
 # 0) Build the Docker image from repo root to include shared utils
 echo "[e2e] Building Docker image..."
@@ -80,7 +106,20 @@ if [[ "$QDRANT_HOST" == "127.0.0.1" || "$QDRANT_HOST" == "localhost" ]]; then
     docker compose -f "$REPO_ROOT/qdrant/docker-compose.yml" up -d >/dev/null
   fi
 else
-  echo "[e2e] Skipping local Qdrant; using remote: ${QDRANT_URL:-http://$QDRANT_HOST:$QDRANT_HTTP_PORT}"
+  if [[ -n "${QDRANT_URL:-}" ]]; then
+    echo "[e2e] Skipping local Qdrant; using remote: ${QDRANT_URL}"
+  else
+    # Choose scheme for display only
+    SCHEME_DISPLAY="${QDRANT_SCHEME:-}"
+    if [[ -z "$SCHEME_DISPLAY" ]]; then
+      if [[ "$QDRANT_HOST" == "localhost" || "$QDRANT_HOST" == "127.0.0.1" ]]; then
+        SCHEME_DISPLAY="http"
+      else
+        SCHEME_DISPLAY="https"
+      fi
+    fi
+    echo "[e2e] Skipping local Qdrant; using remote: ${SCHEME_DISPLAY}://${QDRANT_HOST}:${QDRANT_HTTP_PORT}"
+  fi
 fi
 
 echo "[e2e] Waiting for RabbitMQ TCP $RABBITMQ_HOST:$RABBITMQ_PORT..."
@@ -96,18 +135,40 @@ for i in $(seq 1 30); do
   fi
 done
 
-echo "[e2e] Waiting for Qdrant HTTP $QDRANT_HOST:$QDRANT_HTTP_PORT..."
-for i in $(seq 1 60); do
-  if (echo >"/dev/tcp/$QDRANT_HOST/$QDRANT_HTTP_PORT") >/dev/null 2>&1; then
-    echo "[e2e] Qdrant is reachable."
-    break
-  fi
-  sleep 1
-  if [[ $i -eq 60 ]]; then
-    echo "[e2e] ERROR: Qdrant not reachable at $QDRANT_HOST:$QDRANT_HTTP_PORT" >&2
-    exit 1
-  fi
-done
+if [[ -n "${QDRANT_URL:-}" ]]; then
+  echo "[e2e] Waiting for Qdrant HTTP ${QDRANT_URL}..."
+  for i in $(seq 1 60); do
+    if [[ -n "${QDRANT_API_KEY:-}" ]]; then
+      if curl -sS -o /dev/null --max-time 2 -H "api-key: ${QDRANT_API_KEY}" "${QDRANT_URL}"; then
+        echo "[e2e] Qdrant is reachable."
+        break
+      fi
+    else
+      if curl -sS -o /dev/null --max-time 2 "${QDRANT_URL}"; then
+        echo "[e2e] Qdrant is reachable."
+        break
+      fi
+    fi
+    sleep 1
+    if [[ $i -eq 60 ]]; then
+      echo "[e2e] ERROR: Qdrant not reachable at ${QDRANT_URL}" >&2
+      exit 1
+    fi
+  done
+else
+  echo "[e2e] Waiting for Qdrant HTTP $QDRANT_HOST:$QDRANT_HTTP_PORT..."
+  for i in $(seq 1 60); do
+    if (echo >"/dev/tcp/$QDRANT_HOST/$QDRANT_TCP_PORT") >/dev/null 2>&1; then
+      echo "[e2e] Qdrant is reachable."
+      break
+    fi
+    sleep 1
+    if [[ $i -eq 60 ]]; then
+      echo "[e2e] ERROR: Qdrant not reachable at $QDRANT_HOST:$QDRANT_HTTP_PORT" >&2
+      exit 1
+    fi
+  done
+fi
 
 # Enable verbose logging for subprocesses inside pytest
 export DOCKER_TEST_VERBOSE=1
@@ -130,50 +191,6 @@ with open(dst,'w') as f:
 print(len(out))
 PY
 >/dev/null
-
-# Seed minimal frames so the service finds data in S3
-echo "[e2e] Seeding $MSG_LIMIT messages with 1 sample frame each into S3..."
-AWS_MOUNT=""
-if [[ -d "$HOME/.aws" ]]; then
-  AWS_MOUNT="-v $HOME/.aws:/root/.aws:ro"
-fi
-docker run --rm --network host \
-  -w "$SERVICE_DIR_IN_IMG" \
-  -e PYTHONPATH="$SERVICE_DIR_IN_IMG:/app:/app/utils/py" \
-  -v "$REPO_ROOT/video-etls/image/03_frames-to-embeddings/config:$SERVICE_DIR_IN_IMG/config:ro" \
-  -v "$TMP_MSGS:/data/messages.json:ro" \
-  $AWS_MOUNT \
-  "$IMAGE_NAME" sh -c '
-python3 - <<PY
-import os, json
-from pathlib import Path
-from PIL import Image
-import boto3
-from dotenv import load_dotenv
-
-load_dotenv("config/.env")
-bucket = os.getenv("S3_FRAMES_BUCKET", "oriane-frames")
-region = os.getenv("AWS_REGION", "us-east-1")
-endpoint = os.getenv("S3_ENDPOINT_URL") or os.getenv("AWS_S3_ENDPOINT_URL")
-
-kwargs = {"region_name": region}
-if endpoint:
-    kwargs["endpoint_url"] = endpoint
-s3 = boto3.client("s3", **kwargs)
-
-msgs = json.loads(Path("/data/messages.json").read_text())
-for m in msgs:
-    platform = (m.get("platform") or "").strip().lower()
-    code = (m.get("code") or "").strip()
-    if not platform or not code:
-        continue
-    key = f"{platform}/{code}/frame_000001.png"
-    img = Image.new("RGB", (224, 224), color=(127, 127, 127))
-    img.save("/tmp/frame.png")
-    s3.upload_file("/tmp/frame.png", bucket, key)
-print("seeded", len(msgs))
-PY
-'
 
 # 3) Run pytest-driven E2E which will publish, consume, and verify
 export TEST_MESSAGES_PATH="$TMP_MSGS"

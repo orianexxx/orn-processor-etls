@@ -153,7 +153,6 @@ def test_docker_e2e_process_messages() -> None:
         "-w", SERVICE_WORKDIR,
         "-e", PYTHONPATH_ENV,
         "-e", "RABBITMQ_QUEUE=frames-to-embeddings",
-        "-e", f"QDRANT_URL={QDRANT_URL}",
         # Mount messages JSON
         "-v", f"{HOST_MESSAGES_DIR}:{CONTAINER_DATA_DIR}:ro",
         # Also mount the test directory so docker_e2e_publish.py is present in the container
@@ -167,8 +166,7 @@ def test_docker_e2e_process_messages() -> None:
         val = os.getenv(key)
         if val:
             publish_cmd += ["-e", f"{key}={val}"]
-    if QDRANT_API_KEY:
-        publish_cmd += ["-e", f"QDRANT_API_KEY={QDRANT_API_KEY}"]
+    # Intentionally do not inject QDRANT_* vars; container loads config/.env
     publish_cmd += [
         IMAGE_NAME,
         "python3", "test/docker_e2e_publish.py", CONTAINER_MESSAGES_PATH,
@@ -184,7 +182,6 @@ def test_docker_e2e_process_messages() -> None:
         "-w", SERVICE_WORKDIR,
         "-e", PYTHONPATH_ENV,
         "-e", "RABBITMQ_QUEUE=frames-to-embeddings",
-        "-e", f"QDRANT_URL={QDRANT_URL}",
         "-e", f"JOB_MESSAGE_LIMIT={message_limit}",
         # Mount config (for .env)
         "-v", f"{HOST_CONFIG_DIR}:{SERVICE_WORKDIR}/config:ro",
@@ -192,6 +189,7 @@ def test_docker_e2e_process_messages() -> None:
         "-e", "MODEL_NAME=openai/clip-vit-base-patch32",
         "-e", "EMBEDDING_DIMENSION=512",
     ]
+    # Intentionally do not inject QDRANT_* vars; container loads config/.env
     if os.path.isdir(HOST_AWS_DIR):
         consume_cmd += ["-v", f"{HOST_AWS_DIR}:/root/.aws:ro"]
     for key in AWS_ENV_KEYS:
@@ -210,10 +208,8 @@ def test_docker_e2e_process_messages() -> None:
         "docker","run","--rm","--network","host",
         "-w", SERVICE_WORKDIR,
         "-e", PYTHONPATH_ENV,
-        "-e", f"QDRANT_URL={QDRANT_URL}",
     ]
-    if QDRANT_API_KEY:
-        verify_cmd += ["-e", f"QDRANT_API_KEY={QDRANT_API_KEY}"]
+    # Intentionally do not inject QDRANT_* vars; container loads config/.env
     verify_cmd += [
         # Mount messages JSON
         "-v", f"{HOST_MESSAGES_DIR}:{CONTAINER_DATA_DIR}:ro",

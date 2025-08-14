@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from qdrant_client import QdrantClient
+from dotenv import load_dotenv
 
 
 def main(messages_path: str) -> None:
@@ -13,6 +14,7 @@ def main(messages_path: str) -> None:
         raise SystemExit("Input must be a JSON list of messages")
 
     import os
+    load_dotenv("config/.env")
     url = os.getenv("QDRANT_URL", "http://localhost:6333")
     cli = QdrantClient(url=url)
     ok = 0
