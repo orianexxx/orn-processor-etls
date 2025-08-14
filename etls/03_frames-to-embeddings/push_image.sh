@@ -142,9 +142,17 @@ if [ -n "${AWS_PROFILE_EFFECTIVE}" ]; then
 fi
 
 # Create ECR repository if it doesn't exist
-if ! aws ecr describe-repositories --repository-names "${IMAGE_NAME}" --region "${AWS_REGION}" "${AWS_FLAGS[@]}" 2>/dev/null; then
+if ! aws ecr describe-repositories --repository-names "${IMAGE_NAME}" --region "${AWS_REGION}" "${AWS_FLAGS[@]}" >/dev/null 2>&1; then
   echo -e "${YELLOW}Creating ECR repository...${NC}"
-  aws ecr create-repository --repository-name "${IMAGE_NAME}" --region "${AWS_REGION}" "${AWS_FLAGS[@]}"
+  if ! output=$(aws ecr create-repository --repository-name "${IMAGE_NAME}" --region "${AWS_REGION}" "${AWS_FLAGS[@]}" 2>&1); then
+    # If creation failed, re-check existence (handle races or permissions)
+    if aws ecr describe-repositories --repository-names "${IMAGE_NAME}" --region "${AWS_REGION}" "${AWS_FLAGS[@]}" >/dev/null 2>&1; then
+      echo -e "${YELLOW}Repository already exists. Continuing...${NC}"
+    else
+      echo "Error creating repository: ${output}"
+      exit 1
+    fi
+  fi
 fi
 
 # Authenticate Docker to ECR
