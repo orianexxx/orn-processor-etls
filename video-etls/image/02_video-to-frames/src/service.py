@@ -138,6 +138,19 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
         permanent_dlq_name=config.rabbitmq_permanent_dlq_name,
     )
 
+    # Initialize a producer client to publish to the next stage queue (03: frames-to-embeddings)
+    next_queue_name = getattr(config, "rabbitmq_next_queue", "frames-to-embeddings")
+    mq_next_client = create_mq_client(
+        host=config.rabbitmq_host,
+        protocol=getattr(config, "rabbitmq_protocol", None),
+        virtual_host=getattr(config, "rabbitmq_vhost", "/"),
+        port=config.rabbitmq_port,
+        username=config.rabbitmq_username,
+        password=config.rabbitmq_password,
+        queue_name=next_queue_name,
+        enable_dlq=False,
+    )
+
     # S3 clients
     try:
         s3_download = S3Client(
@@ -170,6 +183,11 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
         sys.exit(1)
 
     messages_processed = 0
+
+    # Connect the producer for the next queue
+    if not mq_next_client.connect():
+        logger.critical("Failed to connect producer to RabbitMQ next queue", next_queue=next_queue_name)
+        sys.exit(1)
 
     def handle_message(message: Any) -> None:
         nonlocal messages_processed
@@ -301,6 +319,21 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
             if res["status"] != "success":
                 raise RuntimeError(res.get("error") or "Unknown frame processing error")
 
+            # Publish next-stage message on success
+            next_message = {
+                "platform": platform,
+                "code": code,
+                "job_id": job_id,
+            }
+            try:
+                sent = mq_next_client.send_message(next_message)
+                if sent:
+                    logger.info("Next-stage message published", next_queue=next_queue_name, video_id=video_id)
+                else:
+                    logger.error("Failed to publish next-stage message", next_queue=next_queue_name, video_id=video_id)
+            except Exception as pub_e:
+                logger.error("Error publishing to next-stage queue", error=str(pub_e), next_queue=next_queue_name)
+
         except S3FileNotFoundError as e:
             # Explicitly route missing-input cases to DLQ and continue without requeueing
             logger.error(
@@ -355,5 +388,9 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
         raise
     finally:
         mq_client.close()
+        try:
+            mq_next_client.close()
+        except Exception:
+            pass
 
 

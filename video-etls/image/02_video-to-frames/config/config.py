@@ -36,6 +36,8 @@ class ServiceConfig:
     rabbitmq_retry_ttl_multiplier: float
     rabbitmq_retry_ttl_max: int
     rabbitmq_permanent_dlq_name: str
+    # Next stage queue (03: frames-to-embeddings)
+    rabbitmq_next_queue: str
 
     # Processing
     min_frames: int
@@ -67,6 +69,7 @@ class ServiceConfig:
 
         # Derive queue name early to build consistent DLQ defaults
         queue_name = os.getenv("RABBITMQ_QUEUE", "video-to-frames")
+        next_queue_name = os.getenv("RABBITMQ_NEXT_QUEUE", "frames-to-embeddings")
         # Sanitize DLX env: avoid using shared 'dlx' which often lacks permissions
         dlx_env = os.getenv("DLQ_EXCHANGE")
         dlx_value = f"{queue_name}.dlx" if not dlx_env or dlx_env.strip().lower() == "dlx" else dlx_env
@@ -95,6 +98,7 @@ class ServiceConfig:
             rabbitmq_retry_ttl_multiplier=float(os.getenv("RETRY_BACKOFF_MULTIPLIER", "2.0")),
             rabbitmq_retry_ttl_max=int(os.getenv("RETRY_BACKOFF_MAX", "300000")),
             rabbitmq_permanent_dlq_name=os.getenv("PERMANENT_DLQ_NAME", f"{queue_name}.permanent-dlq"),
+            rabbitmq_next_queue=next_queue_name,
             # Processing
             min_frames=int(os.getenv("MIN_FRAMES", os.getenv("ORIANE_MIN_FRAMES", "5"))),
             scene_thresh=float(os.getenv("SCENE_THRESH", os.getenv("ORIANE_SCENE_THRESH", "0.12"))),
