@@ -3,6 +3,9 @@ __pycache__/
 *.py[cod]
 *$py.class
 
+# Qdrant
+qdrant/storage/
+
 # Virtual environments
 .venv/
 venv/
