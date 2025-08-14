@@ -6,8 +6,7 @@
     {
       "platform": "youtube|vimeo|...",
       "code": "<content-code>",
-      "job_id": "<optional>",
-      "input_s3_key": "oriane-contents/<platform>/<code>/video.mp4"
+      "job_id": "<optional>"
     }
     ```
 - **video-to-frames** (input → ETL 02)
