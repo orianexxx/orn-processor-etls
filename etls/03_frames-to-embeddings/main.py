@@ -121,7 +121,7 @@ def handle_message(cfg: ServiceConfig, storage: JsonStorage, message: Any) -> No
         raise ValueError("platform and code are required in message")
 
     logging.info(f"Processing video: platform={platform}, code={code}")
-    
+
     # Create or update video entry and get deterministic UUID
     video_id = storage.add_video(platform, code, {"job_id": job_id} if job_id else None)
     logging.info(f"Video UUID: {video_id}")
@@ -181,11 +181,11 @@ def handle_message(cfg: ServiceConfig, storage: JsonStorage, message: Any) -> No
         except Exception:
             pass
         p["payload"]["created_at"] = created_ts
-    
+
     # Store frame metadata in JSON
     storage.add_frames(video_id, platform, code, points)
     logging.info(f"Stored {len(points)} frame entries in JSON storage")
-    
+
     # Upsert to Qdrant (also ensure watched_videos metadata exists)
     try:
         client = QdrantClient(
@@ -255,7 +255,7 @@ def handle_message(cfg: ServiceConfig, storage: JsonStorage, message: Any) -> No
         logging.info(f"Upserted {len(points)} frame embeddings to Qdrant for {platform}/{code}")
     except Exception as e:
         logging.error(f"Failed to upsert to Qdrant: {e}. Frame data still saved locally.")
-    
+
     # Cleanup downloaded frames
     for path in local_paths:
         try:
@@ -272,11 +272,11 @@ def run_service() -> None:
     cfg = ServiceConfig.from_env()
     setup_logging(cfg.log_level)
     logging.info("Qdrant URL configured: %s (api_key=%s)", cfg.qdrant_url, "set" if cfg.qdrant_api_key else "not set")
-    
+
     # Initialize JSON storage
     storage = JsonStorage(Path("./qdrant"))
     logging.info(f"Initialized JSON storage at ./qdrant")
-    
+
     # Log device info
     import torch
     if cfg.model_device == "auto":
