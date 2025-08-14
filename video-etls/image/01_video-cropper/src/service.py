@@ -133,6 +133,20 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
         permanent_dlq_name=config.rabbitmq_permanent_dlq_name,
     )
 
+    # Initialize a producer client to publish to the next stage queue (02: video-to-frames)
+    next_queue_name = getattr(config, "rabbitmq_next_queue", "video-to-frames")
+    mq_next_client = create_mq_client(
+        host=config.rabbitmq_host,
+        protocol=getattr(config, "rabbitmq_protocol", None),
+        virtual_host=getattr(config, "rabbitmq_vhost", "/"),
+        port=config.rabbitmq_port,
+        username=config.rabbitmq_username,
+        password=config.rabbitmq_password,
+        queue_name=next_queue_name,
+        # For producer-only, DLQ config is irrelevant; keep minimal
+        enable_dlq=False,
+    )
+
     # Initialize S3 clients for download (oriane-contents) and upload (oriane-crops)
     s3_download_client = None
     s3_upload_client = None
@@ -172,6 +186,12 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
         sys.exit(1)
 
     logger.info("RabbitMQ connected", queue=config.rabbitmq_queue)
+
+    # Connect the producer for the next queue
+    if not mq_next_client.connect():
+        logger.critical("Failed to connect producer to RabbitMQ next queue", next_queue=next_queue_name)
+        sys.exit(1)
+    logger.info("RabbitMQ producer connected", next_queue=next_queue_name)
 
     # Track processed messages for job lifecycle
     messages_processed = 0
@@ -309,7 +329,7 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
 
         try:
             # Validate and sanitize platform/code from message
-                try:
+            try:
                 platform, code = validate_platform_code(str(platform_raw), str(code_raw))
                 if video_id == "unknown":
                     video_id = code
@@ -319,15 +339,15 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
                         platform=platform,
                         code=code,
                     )
-                except ValueError as e:
-                    logger.error(
-                        "Invalid platform/code in message",
-                        video_id=video_id,
+            except ValueError as e:
+                logger.error(
+                    "Invalid platform/code in message",
+                    video_id=video_id,
                     platform=platform_raw,
                     code=code_raw,
-                        error=str(e),
-                    )
-                    raise
+                    error=str(e),
+                )
+                raise
 
             # Resolve actual source key (canonical or legacy) and build output S3 key
             # If producer sent canonical path (videos/raw/<platform>/<code>/<code>.mp4),
@@ -355,17 +375,17 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
             last_error = None
             for input_download_key in candidate_input_keys:
                 try:
-            logger.info(
-                "Downloading video from S3",
-                video_id=video_id,
-                s3_key=input_download_key,
-                local_path=str(local_path),
-            )
-            s3_download_client.download_file(
-                bucket=input_bucket,
-                key=input_download_key,
-                local_path=str(local_path),
-            )
+                    logger.info(
+                        "Downloading video from S3",
+                        video_id=video_id,
+                        s3_key=input_download_key,
+                        local_path=str(local_path),
+                    )
+                    s3_download_client.download_file(
+                        bucket=input_bucket,
+                        key=input_download_key,
+                        local_path=str(local_path),
+                    )
                     download_success = True
                     break
                 except Exception as e:
@@ -458,7 +478,15 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
                     "code": code,
                     "cropped_s3_key": result["s3_key"],
                 }
-                _ = next_message  # reserved for future use
+                # Publish to next stage queue (02 service)
+                try:
+                    sent = mq_next_client.send_message(next_message)
+                    if sent:
+                        logger.info("Next-stage message published", next_queue=next_queue_name, video_id=video_id)
+                    else:
+                        logger.error("Failed to publish next-stage message", next_queue=next_queue_name, video_id=video_id)
+                except Exception as pub_e:
+                    logger.error("Error publishing to next-stage queue", error=str(pub_e), next_queue=next_queue_name)
             else:
                 logger.error(
                     "Video processing failed",
@@ -525,5 +553,9 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
     finally:
         logger.info("Closing connections", messages_processed=messages_processed)
         mq_client.close()
+        try:
+            mq_next_client.close()
+        except Exception:
+            pass
 
 

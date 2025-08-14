@@ -90,10 +90,14 @@ class AppConfig:
 
     # RabbitMQ settings
     rabbitmq_host: str = "localhost"
+    rabbitmq_vhost: str = "/"
+    rabbitmq_protocol: str = "amqp"
     rabbitmq_port: int = 5672
     rabbitmq_username: str = "guest"
     rabbitmq_password: str = "guest"
     rabbitmq_queue: str = "video-processing"
+    # Next stage queue (02: video-to-frames)
+    rabbitmq_next_queue: str = "video-to-frames"
 
     # Pod lifecycle control
     job_message_limit: int = 100
@@ -156,6 +160,7 @@ class AppConfig:
 
         # Derive queue name early to build consistent DLQ defaults
         queue_name = os.getenv("RABBITMQ_QUEUE", "video-cropper")
+        next_queue_name = os.getenv("RABBITMQ_NEXT_QUEUE", "video-to-frames")
 
         return cls(
             input_path=Path(os.getenv("INPUT_PATH")),
@@ -185,6 +190,7 @@ class AppConfig:
             rabbitmq_username=os.getenv("RABBITMQ_USERNAME", "guest"),
             rabbitmq_password=os.getenv("RABBITMQ_PASSWORD", "guest"),
             rabbitmq_queue=queue_name,
+            rabbitmq_next_queue=next_queue_name,
             job_message_limit=int(os.getenv("JOB_MESSAGE_LIMIT", "100")),
             dlq_enabled=os.getenv("DLQ_ENABLED", "true").lower() == "true",
             dlq_queue_name=os.getenv("DLQ_QUEUE_NAME", f"{queue_name}.dlq"),
@@ -280,6 +286,8 @@ class ServiceConfig:
         health_check_port: int = 8080,
         metrics_enabled: bool = True,
         log_level: str = "INFO",
+        # New: next-stage queue name
+        rabbitmq_next_queue: str = "video-to-frames",
     ):
         """Initialize service configuration.
 
@@ -325,6 +333,9 @@ class ServiceConfig:
         self.rabbitmq_username = rabbitmq_username
         self.rabbitmq_password = rabbitmq_password
         self.rabbitmq_queue = rabbitmq_queue
+        self.rabbitmq_next_queue = rabbitmq_next_queue
+        # Queue to publish next-stage message to (02 service)
+        self.rabbitmq_next_queue = os.getenv("RABBITMQ_NEXT_QUEUE", "video-to-frames")
         self.job_message_limit = job_message_limit
         self.dlq_enabled = dlq_enabled
         self.dlq_queue_name = dlq_queue_name
@@ -415,6 +426,7 @@ class ServiceConfig:
 
         # Derive queue name early to build consistent DLQ defaults
         queue_name_fb = os.getenv("RABBITMQ_QUEUE", "video-cropper")
+        next_queue_name_fb = os.getenv("RABBITMQ_NEXT_QUEUE", "video-to-frames")
 
         return cls(
             tmp_dir=Path(os.getenv("CROP_TMP_DIR", tmp_dir)),
@@ -440,6 +452,7 @@ class ServiceConfig:
             rabbitmq_username=os.getenv("RABBITMQ_USERNAME", "guest"),
             rabbitmq_password=os.getenv("RABBITMQ_PASSWORD", "guest"),
             rabbitmq_queue=queue_name_fb,
+            rabbitmq_next_queue=next_queue_name_fb,
             job_message_limit=int(os.getenv("JOB_MESSAGE_LIMIT", "100")),
             dlq_enabled=os.getenv("DLQ_ENABLED", "true").lower() == "true",
             dlq_queue_name=os.getenv("DLQ_QUEUE_NAME", f"{queue_name_fb}.dlq"),
