@@ -16,6 +16,9 @@ PYTHONPATH_ENV = f"PYTHONPATH={SERVICE_WORKDIR}:/app:/app/utils/py"
 QDRANT_URL = os.getenv("QDRANT_URL", "http://localhost:6333")
 QDRANT_API_KEY = os.getenv("QDRANT_API_KEY")
 VERBOSE = os.getenv("DOCKER_TEST_VERBOSE", "0").lower() in {"1", "true", "yes"}
+# If user explicitly sets QDRANT_URL, respect it. Otherwise, prefer local during E2E unless opted out.
+_use_local_qdrant = os.getenv("USE_LOCAL_QDRANT", "1").lower() in {"1", "true", "yes", "on"}
+_explicit_qdrant_url = os.getenv("QDRANT_URL")
 AWS_ENV_KEYS = [
     "AWS_REGION",
     "AWS_DEFAULT_REGION",
@@ -166,7 +169,13 @@ def test_docker_e2e_process_messages() -> None:
         val = os.getenv(key)
         if val:
             publish_cmd += ["-e", f"{key}={val}"]
-    # Intentionally do not inject QDRANT_* vars; container loads config/.env
+    # Inject Qdrant URL into container when forcing local for E2E to avoid using remote from config/.env
+    qdrant_env_flags: list[str] = []
+    if _explicit_qdrant_url:
+        qdrant_env_flags += ["-e", f"QDRANT_URL={_explicit_qdrant_url}"]
+    elif _use_local_qdrant:
+        qdrant_env_flags += ["-e", "QDRANT_URL=http://localhost:6333"]
+    publish_cmd += qdrant_env_flags
     publish_cmd += [
         IMAGE_NAME,
         "python3", "test/docker_e2e_publish.py", CONTAINER_MESSAGES_PATH,
@@ -189,7 +198,8 @@ def test_docker_e2e_process_messages() -> None:
         "-e", "MODEL_NAME=openai/clip-vit-base-patch32",
         "-e", "EMBEDDING_DIMENSION=512",
     ]
-    # Intentionally do not inject QDRANT_* vars; container loads config/.env
+    # Ensure the service uses local Qdrant during E2E unless explicitly overridden
+    consume_cmd += qdrant_env_flags
     if os.path.isdir(HOST_AWS_DIR):
         consume_cmd += ["-v", f"{HOST_AWS_DIR}:/root/.aws:ro"]
     for key in AWS_ENV_KEYS:
@@ -209,7 +219,8 @@ def test_docker_e2e_process_messages() -> None:
         "-w", SERVICE_WORKDIR,
         "-e", PYTHONPATH_ENV,
     ]
-    # Intentionally do not inject QDRANT_* vars; container loads config/.env
+    # Ensure the verification step targets the same Qdrant as the service
+    verify_cmd += qdrant_env_flags
     verify_cmd += [
         # Mount messages JSON
         "-v", f"{HOST_MESSAGES_DIR}:{CONTAINER_DATA_DIR}:ro",

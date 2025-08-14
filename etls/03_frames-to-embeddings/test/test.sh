@@ -22,58 +22,72 @@ if [[ -f "$ENV_FILE" ]]; then
   echo "[e2e] Loaded env from $ENV_FILE"
 fi
 
+# Prefer local Qdrant for tests unless explicitly opted out (or an explicit URL is provided)
+# This avoids accidentally using production/remote Qdrant settings from .env during local E2E runs.
+if [[ -z "${QDRANT_URL:-}" ]]; then
+  if [[ "${USE_LOCAL_QDRANT:-1}" == "1" || "${USE_LOCAL_QDRANT:-}" =~ ^(true|yes|on)$ ]]; then
+    export QDRANT_HOST="127.0.0.1"
+    # Respect an explicitly provided port, otherwise default to 6333
+    export QDRANT_PORT="${QDRANT_PORT:-6333}"
+    export QDRANT_HTTP_PORT="${QDRANT_HTTP_PORT:-$QDRANT_PORT}"
+  fi
+fi
+
 # RabbitMQ connection
 RABBITMQ_HOST="${RABBITMQ_HOST:-127.0.0.1}"
 RABBITMQ_PORT="${RABBITMQ_PORT:-5672}"
 
-# Qdrant connection (derive from QDRANT_URL if provided)
+# Qdrant connection (derive final QDRANT_URL if not provided)
 QDRANT_HOST="${QDRANT_HOST:-127.0.0.1}"
-QDRANT_HTTP_PORT="${QDRANT_HTTP_PORT:-6333}"
-# Internal TCP port for connectivity checks (may differ from display)
-QDRANT_TCP_PORT="$QDRANT_HTTP_PORT"
-if [[ -n "${QDRANT_URL:-}" ]]; then
-  # Parse host and port from URL using python for reliability
-  read -r QH QP < <(python3 - <<'PY'
-import os
-from urllib.parse import urlparse
-u = os.environ.get('QDRANT_URL','').strip()
-p = urlparse(u)
-host = p.hostname or ''
-if p.port:
-    port = p.port
-else:
-    if (p.scheme or '').lower() == 'https':
-        port = 443
-    elif (p.scheme or '').lower() == 'http':
-        port = 80
-    else:
-        port = 6333
-print(host or '')
-print(port or '')
-PY
-)
-  if [[ -n "$QH" ]]; then QDRANT_HOST="$QH"; fi
-  if [[ -n "$QP" ]]; then QDRANT_HTTP_PORT="$QP"; QDRANT_TCP_PORT="$QP"; fi
-else
-  # Sanitize QDRANT_HOST if provided with scheme and/or trailing slash
+QDRANT_HTTP_PORT="${QDRANT_HTTP_PORT:-}"
+QDRANT_TCP_PORT="${QDRANT_TCP_PORT:-}"
+QDRANT_SCHEME="${QDRANT_SCHEME:-}"
+
+# Build QDRANT_URL if not explicitly provided
+if [[ -z "${QDRANT_URL:-}" ]]; then
+  # Sanitize host if it mistakenly includes a scheme
   if [[ -n "${QDRANT_HOST:-}" ]]; then
     QDRANT_HOST="${QDRANT_HOST#http://}"
     QDRANT_HOST="${QDRANT_HOST#https://}"
     QDRANT_HOST="${QDRANT_HOST%/}"
   fi
-  # If QDRANT_PORT is explicitly set in env, prefer it for the TCP check
+
+  # Determine scheme
+  if [[ -n "${QDRANT_SCHEME:-}" ]]; then
+    _scheme="$QDRANT_SCHEME"
+  else
+    if [[ "$QDRANT_HOST" == "localhost" || "$QDRANT_HOST" == "127.0.0.1" || -z "$QDRANT_HOST" ]]; then
+      _scheme="http"
+    else
+      _scheme="https"
+    fi
+  fi
+
+  # Determine port (explicit only)
+  _explicit_port=""
   if [[ -n "${QDRANT_PORT:-}" ]]; then
-    QDRANT_HTTP_PORT="$QDRANT_PORT"
-    QDRANT_TCP_PORT="$QDRANT_PORT"
+    _explicit_port="$QDRANT_PORT"
+  elif [[ -n "${QDRANT_HTTP_PORT:-}" ]]; then
+    _explicit_port="$QDRANT_HTTP_PORT"
+  fi
+
+  # Construct URL: omit port for https unless explicitly provided
+  if [[ -n "$_explicit_port" ]]; then
+    QDRANT_URL="${_scheme}://${QDRANT_HOST}:${_explicit_port}"
+    QDRANT_TCP_PORT="$_explicit_port"
+  else
+    QDRANT_URL="${_scheme}://${QDRANT_HOST}"
+    # Choose a sensible TCP port for reachability checks only if needed
+    if [[ "$_scheme" == "https" ]]; then
+      QDRANT_TCP_PORT="443"
+    else
+      QDRANT_TCP_PORT="80"
+    fi
   fi
 fi
 
 echo "[e2e] Using image: $IMAGE_NAME"
-if [[ -n "${QDRANT_URL:-}" ]]; then
-  echo "[e2e] Qdrant: ${QDRANT_URL}"
-else
-  echo "[e2e] RabbitMQ: ${RABBITMQ_HOST}:${RABBITMQ_PORT} | Qdrant: ${QDRANT_HOST}:${QDRANT_HTTP_PORT}"
-fi
+echo "[e2e] RabbitMQ: ${RABBITMQ_HOST}:${RABBITMQ_PORT} | Qdrant: ${QDRANT_URL:-http://127.0.0.1:6333}"
 
 # 0) Build the Docker image from repo root to include shared utils
 echo "[e2e] Building Docker image..."
@@ -98,7 +112,19 @@ else
 fi
 
 # Start local Qdrant only if targeting localhost
-if [[ "$QDRANT_HOST" == "127.0.0.1" || "$QDRANT_HOST" == "localhost" ]]; then
+_target_host="${QDRANT_HOST}"
+if [[ -n "${QDRANT_URL:-}" ]]; then
+  # Extract host from URL
+  _target_host="$(python3 - <<'PY'
+import os
+from urllib.parse import urlparse
+u=os.environ.get('QDRANT_URL','')
+p=urlparse(u)
+print(p.hostname or '')
+PY
+)"
+fi
+if [[ "$_target_host" == "127.0.0.1" || "$_target_host" == "localhost" || -z "$_target_host" ]]; then
   echo "[e2e] Starting Qdrant (docker compose) if needed..."
   if [[ "${DOCKER_TEST_VERBOSE:-0}" == "1" || "${DOCKER_TEST_VERBOSE:-}" =~ ^(true|yes)$ ]]; then
     docker compose -f "$REPO_ROOT/qdrant/docker-compose.yml" up -d
@@ -106,20 +132,7 @@ if [[ "$QDRANT_HOST" == "127.0.0.1" || "$QDRANT_HOST" == "localhost" ]]; then
     docker compose -f "$REPO_ROOT/qdrant/docker-compose.yml" up -d >/dev/null
   fi
 else
-  if [[ -n "${QDRANT_URL:-}" ]]; then
-    echo "[e2e] Skipping local Qdrant; using remote: ${QDRANT_URL}"
-  else
-    # Choose scheme for display only
-    SCHEME_DISPLAY="${QDRANT_SCHEME:-}"
-    if [[ -z "$SCHEME_DISPLAY" ]]; then
-      if [[ "$QDRANT_HOST" == "localhost" || "$QDRANT_HOST" == "127.0.0.1" ]]; then
-        SCHEME_DISPLAY="http"
-      else
-        SCHEME_DISPLAY="https"
-      fi
-    fi
-    echo "[e2e] Skipping local Qdrant; using remote: ${SCHEME_DISPLAY}://${QDRANT_HOST}:${QDRANT_HTTP_PORT}"
-  fi
+  echo "[e2e] Skipping local Qdrant; using remote: ${QDRANT_URL}"
 fi
 
 echo "[e2e] Waiting for RabbitMQ TCP $RABBITMQ_HOST:$RABBITMQ_PORT..."
@@ -135,40 +148,48 @@ for i in $(seq 1 30); do
   fi
 done
 
-if [[ -n "${QDRANT_URL:-}" ]]; then
-  echo "[e2e] Waiting for Qdrant HTTP ${QDRANT_URL}..."
-  for i in $(seq 1 60); do
-    if [[ -n "${QDRANT_API_KEY:-}" ]]; then
-      if curl -sS -o /dev/null --max-time 2 -H "api-key: ${QDRANT_API_KEY}" "${QDRANT_URL}"; then
-        echo "[e2e] Qdrant is reachable."
-        break
-      fi
-    else
-      if curl -sS -o /dev/null --max-time 2 "${QDRANT_URL}"; then
-        echo "[e2e] Qdrant is reachable."
-        break
-      fi
-    fi
-    sleep 1
-    if [[ $i -eq 60 ]]; then
-      echo "[e2e] ERROR: Qdrant not reachable at ${QDRANT_URL}" >&2
-      exit 1
-    fi
-  done
-else
-  echo "[e2e] Waiting for Qdrant HTTP $QDRANT_HOST:$QDRANT_HTTP_PORT..."
-  for i in $(seq 1 60); do
-    if (echo >"/dev/tcp/$QDRANT_HOST/$QDRANT_TCP_PORT") >/dev/null 2>&1; then
+# Preflight: if https with explicit port fails, retry without port (some gateways terminate on 443 only)
+_preflight_flags=( -sS -o /dev/null --max-time 2 )
+if [[ "${QDRANT_INSECURE:-0}" == "1" || "${QDRANT_INSECURE:-}" =~ ^(true|yes|on)$ ]]; then
+  _preflight_flags=( -k "${_preflight_flags[@]}" )
+fi
+if [[ "${QDRANT_SCHEME:-}" == "https" && -n "${QDRANT_PORT:-}" ]]; then
+  if ! curl "${_preflight_flags[@]}" "${QDRANT_URL}" >/dev/null 2>&1; then
+    echo "[e2e] HTTPS preflight failed for ${QDRANT_URL}; retrying without explicit port..."
+    unset QDRANT_PORT QDRANT_HTTP_PORT QDRANT_TCP_PORT
+    QDRANT_URL="https://${QDRANT_HOST}"
+  fi
+fi
+
+# Qdrant reachability with timeout (default 15s)
+QDRANT_TIMEOUT="${QDRANT_TIMEOUT:-15}"
+CURL_MAX_TIME="${CURL_MAX_TIME:-3}"
+echo "[e2e] Waiting for Qdrant HTTP ${QDRANT_URL} (timeout ${QDRANT_TIMEOUT}s)..."
+_start_ts=$(date +%s)
+_curl_flags=( -sS -o /dev/null --max-time "$CURL_MAX_TIME" )
+if [[ "${QDRANT_INSECURE:-0}" == "1" || "${QDRANT_INSECURE:-}" =~ ^(true|yes|on)$ ]]; then
+  _curl_flags=( -k "${_curl_flags[@]}" )
+fi
+while true; do
+  if [[ -n "${QDRANT_API_KEY:-}" ]]; then
+    if curl "${_curl_flags[@]}" -H "api-key: ${QDRANT_API_KEY}" "${QDRANT_URL}"; then
       echo "[e2e] Qdrant is reachable."
       break
     fi
-    sleep 1
-    if [[ $i -eq 60 ]]; then
-      echo "[e2e] ERROR: Qdrant not reachable at $QDRANT_HOST:$QDRANT_HTTP_PORT" >&2
-      exit 1
+  else
+    if curl "${_curl_flags[@]}" "${QDRANT_URL}"; then
+      echo "[e2e] Qdrant is reachable."
+      break
     fi
-  done
-fi
+  fi
+  _now=$(date +%s)
+  _elapsed=$((_now - _start_ts))
+  if [[ $_elapsed -ge $QDRANT_TIMEOUT ]]; then
+    echo "[e2e] ERROR: Qdrant not reachable at ${QDRANT_URL} within ${QDRANT_TIMEOUT}s" >&2
+    exit 1
+  fi
+  sleep 1
+done
 
 # Enable verbose logging for subprocesses inside pytest
 export DOCKER_TEST_VERBOSE=1

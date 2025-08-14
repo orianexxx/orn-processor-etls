@@ -81,7 +81,8 @@ class ServiceConfig:
         # 1) If QDRANT_URL is explicitly set, use it
         # 2) Else, derive from QDRANT_HOST/SCHEME/PORT (sanitizing if host contains scheme or port)
         from urllib.parse import urlparse
-        explicit_url = os.getenv("QDRANT_URL")
+        # Accept QDRANT_API_URL as an alias for QDRANT_URL
+        explicit_url = os.getenv("QDRANT_URL") or os.getenv("QDRANT_API_URL")
         # Support QDRANT_HOST possibly containing a scheme and optional trailing slash
         q_host_env = (os.getenv("QDRANT_HOST") or "").strip()
         if q_host_env.endswith("/"):
@@ -146,7 +147,12 @@ class ServiceConfig:
             qdrant_url=(explicit_url or derived_qdrant_url or "http://localhost:6333"),
             qdrant_api_key=os.getenv("QDRANT_API_KEY") or None,
             # Accept only the new names
-            qdrant_collection=os.getenv("QDRANT_FRAMES_COLLECTION", "watched_frames"),
+            # Accept legacy alias QDRANT_COLLECTION for frames collection
+            qdrant_collection=(
+                os.getenv("QDRANT_FRAMES_COLLECTION")
+                or os.getenv("QDRANT_COLLECTION")
+                or "watched_frames"
+            ),
             watched_videos_collection=os.getenv("QDRANT_VIDEO_COLLECTION", "watched_videos"),
             embedding_dimension=int(os.getenv("EMBEDDING_DIMENSION", "512")),
             model_name=os.getenv("MODEL_NAME", "openai/clip-vit-base-patch32"),
