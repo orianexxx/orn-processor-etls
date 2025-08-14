@@ -5,6 +5,7 @@ Message-driven ETL pipeline to process videos into image embeddings, backed by R
 - Full architecture: `docs/ARCHITECTURE.md`
 - Local guide: `docs/LOCAL.md`
 - Queues & message contracts: `docs/QUEUES.md`
+- Configuration reference: `docs/CONFIG.md`
 
 ### High-level flow
 
@@ -54,6 +55,13 @@ Message-driven ETL pipeline to process videos into image embeddings, backed by R
 
 - Reusable clients, handlers, and service scaffolding under `etls/utils/py/`.
   - Docs: `etls/utils/py/README.md`
+
+### Documentation
+
+- Architecture: `docs/ARCHITECTURE.md` — pipeline components, data flow, health/observability
+- Queues & Messages: `docs/QUEUES.md` — queue names, message shapes, DLQ/retry configuration, per‑ETL envs
+- Local Guide: `docs/LOCAL.md` — `run-local.sh`, prerequisites, endpoints, port‑forwards
+- Configuration Reference: `docs/CONFIG.md` — consolidated env vars (common + per ETL), Qdrant URL/collection aliases
 
 ### Directory layout
 
@@ -106,7 +114,7 @@ bash run-local.sh
 
 - RabbitMQ (all ETLs): `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_VHOST`, `RABBITMQ_USERNAME`, `RABBITMQ_PASSWORD`, `RABBITMQ_QUEUE`
 - S3/AWS (as used by each ETL): `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `S3_INPUT_BUCKET`, `S3_OUTPUT_BUCKET`, or per-service variables
-- Qdrant (embeddings): `QDRANT_HOST`/`QDRANT_URL`, `QDRANT_HTTP_PORT`, `QDRANT_API_KEY`, `QDRANT_COLLECTION`, `EMBEDDING_DIMENSION`
+- Qdrant (embeddings): prefer `QDRANT_URL`; or derive from `QDRANT_HOST` + `QDRANT_HTTP_PORT` (alias: `QDRANT_PORT`) + `QDRANT_SCHEME`. Collections: `QDRANT_FRAMES_COLLECTION` (alias: `QDRANT_COLLECTION`), `QDRANT_VIDEO_COLLECTION`. API key via `QDRANT_API_KEY`. Embedding size via `EMBEDDING_DIMENSION`.
 - Service runtime: `LOG_LEVEL`, `HEALTH_CHECK_PORT`, optional `MESSAGE_LIMIT`
 
 Per-service `.env` lives under: `etls/<service>/config/.env`. See `docs/QUEUES.md` for message shapes and queue names.

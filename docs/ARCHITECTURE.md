@@ -2,7 +2,7 @@
 
 ![architecture](./arch.png)
 
-This repository implements the async pipeline shown above. Each ETL is an independent worker consuming from its RabbitMQ queue and emitting artifacts to S3 or Qdrant. Scaling is handled horizontally (optional: via KEDA).
+This repository implements the async pipeline shown above. Each ETL is an independent worker consuming from its RabbitMQ queue and emitting artifacts to S3 or Qdrant. Scaling is handled horizontally (optional: via KEDA). Health endpoints are exposed per service and can be scraped by monitoring.
 
 #### Components
 
@@ -10,7 +10,7 @@ This repository implements the async pipeline shown above. Each ETL is an indepe
   - `video-cropper`: input for ETL 01 (cropper)
   - `video-to-frames`: input for ETL 02 (frames)
   - `frames-to-embeddings`: input for ETL 03 (embeddings)
-  - `DLQ`: dead‑letter queue for poison/dead messages
+  - `DLQ`: dead‑letter queue for poison/dead messages (per‑queue: `<queue>.dlq`, `<queue>.permanent-dlq`)
 - **ETL 01 – video-cropper.py**
   - Input: `video-cropper`
   - Reads `.mp4` from `oriane-contents` (S3)
@@ -24,7 +24,7 @@ This repository implements the async pipeline shown above. Each ETL is an indepe
 - **ETL 03 – frames-to-embeddings.py**
   - Input: `frames-to-embeddings`
   - Reads `.png[]` from `oriane-frames` (S3)
-  - Computes embeddings and upserts vectors to `qdrant`
+  - Computes embeddings and upserts vectors to Qdrant (collection configurable via `QDRANT_FRAMES_COLLECTION` or alias `QDRANT_COLLECTION`)
 - **Qdrant**: vector database for embeddings
 - **KEDA (optional)**: scales worker Deployments based on queue depth
 
@@ -37,9 +37,10 @@ This repository implements the async pipeline shown above. Each ETL is an indepe
 5. ETL 02 emits message to `frames-to-embeddings`
 6. ETL 03 downloads frames, computes embeddings, upserts to Qdrant
 
-Failures for any ETL are routed to the **DLQ** according to retry policy. See `docs/QUEUES.md` for message shapes and environment variables to align queue names between code and infrastructure.
+Failures for any ETL are routed to the **DLQ** according to retry policy (app‑level retries default to disabled). See `docs/QUEUES.md` for message shapes and environment variables to align queue names between code and infrastructure.
 
 #### Health and observability
 
 - Each ETL exposes HTTP health endpoints (`/health`, `/ready`, optional `/metrics`)
 - Services are exposed internally in‑cluster; use port‑forwards locally (see `docs/LOCAL.md`)
+- Example ports with run‑local: 18080 (ETL 01), 18081 (ETL 02), 18082 (ETL 03)
