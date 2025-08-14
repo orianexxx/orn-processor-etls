@@ -76,6 +76,36 @@ class JsonStorage:
             self._write_json(self.videos_file, videos)
         
         return video_id
+
+    def update_video_stats(
+        self,
+        video_id: str,
+        *,
+        number_of_frames: int,
+        duration_seconds: Optional[float],
+        size_bytes: int,
+    ) -> None:
+        """Update aggregate stats for a video in watched_videos.json.
+
+        Creates the video entry if missing. Updates updated_at timestamp.
+        """
+        with self._lock:
+            videos = self._read_json(self.videos_file)
+            existing = next((v for v in videos if v["id"] == video_id), None)
+            if not existing:
+                # Create minimal entry if somehow missing
+                existing = {
+                    "id": video_id,
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                    "process_count": 0,
+                    "metadata": {},
+                }
+                videos.append(existing)
+            existing["number_of_frames"] = int(number_of_frames)
+            existing["duration_seconds"] = float(duration_seconds) if duration_seconds is not None else None
+            existing["size_bytes"] = int(size_bytes)
+            existing["updated_at"] = datetime.now(timezone.utc).isoformat()
+            self._write_json(self.videos_file, videos)
     
     def add_frames(self, video_id: str, platform: str, code: str, frame_data: List[Dict[str, Any]]):
         """Add frame entries for a video."""

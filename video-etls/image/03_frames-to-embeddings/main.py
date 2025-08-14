@@ -148,7 +148,7 @@ def handle_message(cfg: ServiceConfig, storage: JsonStorage, body: bytes) -> Non
     try:
         client = QdrantClient(url=cfg.qdrant_url, api_key=cfg.qdrant_api_key)
         ensure_collection(client, cfg.qdrant_collection, cfg.embedding_dimension)
-        ensure_collection(client, "watched_videos", 512)
+        ensure_collection(client, cfg.watched_videos_collection, 512)
 
         # Aggregate video-level metadata
         num_frames = len(points)
@@ -168,6 +168,14 @@ def handle_message(cfg: ServiceConfig, storage: JsonStorage, body: bytes) -> Non
         except Exception:
             pass
 
+        # Persist aggregate stats in local JSON too
+        storage.update_video_stats(
+            video_id,
+            number_of_frames=num_frames,
+            duration_seconds=duration_seconds,
+            size_bytes=total_size_bytes,
+        )
+
         video_payload: Dict[str, Any] = {
             "id": video_id,
             "platform": platform,
@@ -182,7 +190,7 @@ def handle_message(cfg: ServiceConfig, storage: JsonStorage, body: bytes) -> Non
 
         zero_vec = [0.0] * 512
         client.upsert(
-            collection_name="watched_videos",
+            collection_name=cfg.watched_videos_collection,
             points=[PointStruct(id=video_id, vector=zero_vec, payload=video_payload)],
         )
 
@@ -207,6 +215,7 @@ def handle_message(cfg: ServiceConfig, storage: JsonStorage, body: bytes) -> Non
 def run_service() -> None:
     cfg = ServiceConfig.from_env()
     setup_logging(cfg.log_level)
+    logging.info("Qdrant URL configured: %s (api_key=%s)", cfg.qdrant_url, "set" if cfg.qdrant_api_key else "not set")
     
     # Initialize JSON storage
     storage = JsonStorage(Path("./qdrant"))

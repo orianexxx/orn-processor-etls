@@ -41,6 +41,7 @@ class ServiceConfig:
     qdrant_url: str = "http://localhost:6333"
     qdrant_api_key: Optional[str] = None
     qdrant_collection: str = "watched_frames"
+    watched_videos_collection: str = "watched_videos"
     embedding_dimension: int = 512
 
     # Model
@@ -76,6 +77,49 @@ class ServiceConfig:
         tmp_dir = Path(os.getenv("TMP_DIR", "/tmp"))
         frames_tmp_dir = Path(os.getenv("FRAMES_TMP_DIR", "/tmp/oriane/frames"))
 
+        # Resolve Qdrant URL with robust precedence and sanitization:
+        # 1) If QDRANT_URL is explicitly set, use it
+        # 2) Else, derive from QDRANT_HOST/SCHEME/PORT (sanitizing if host contains scheme or port)
+        from urllib.parse import urlparse
+        explicit_url = os.getenv("QDRANT_URL")
+        # Support QDRANT_HOST possibly containing a scheme and optional trailing slash
+        q_host_env = (os.getenv("QDRANT_HOST") or "").strip()
+        if q_host_env.endswith("/"):
+            q_host_env = q_host_env[:-1]
+        q_port_env = os.getenv("QDRANT_PORT") or os.getenv("QDRANT_HTTP_PORT")
+        q_scheme_env = os.getenv("QDRANT_SCHEME")
+
+        derived_qdrant_url = None
+        if not explicit_url and q_host_env:
+            # If host includes scheme, parse it
+            if "://" in q_host_env:
+                parsed = urlparse(q_host_env)
+                host_only = parsed.hostname or ""
+                parsed_port = parsed.port
+                parsed_scheme = parsed.scheme or None
+            else:
+                host_only = q_host_env
+                parsed_port = None
+                parsed_scheme = None
+
+            # Determine scheme
+            if q_scheme_env:
+                scheme = q_scheme_env
+            elif parsed_scheme:
+                scheme = parsed_scheme
+            else:
+                scheme = "http" if host_only in {"", "localhost", "127.0.0.1"} else "https"
+
+            # Determine port
+            explicit_port = q_port_env if (os.getenv("QDRANT_PORT") or os.getenv("QDRANT_HTTP_PORT")) else None
+            port = explicit_port or (str(parsed_port) if parsed_port else None)
+
+            # Build URL; omit port for https unless explicitly set
+            if port and (scheme != "https" or explicit_port):
+                derived_qdrant_url = f"{scheme}://{host_only}:{port}"
+            else:
+                derived_qdrant_url = f"{scheme}://{host_only}"
+
         return cls(
             tmp_dir=tmp_dir,
             frames_tmp_dir=frames_tmp_dir,
@@ -99,9 +143,11 @@ class ServiceConfig:
             job_message_limit=int(os.getenv("JOB_MESSAGE_LIMIT", "100")),
             idle_timeout_seconds=float(os.getenv("IDLE_TIMEOUT_SECONDS", "5.0")),
             exit_on_idle=(os.getenv("EXIT_ON_IDLE", "1").strip().lower() in {"1","true","yes","on"}),
-            qdrant_url=os.getenv("QDRANT_URL", "http://localhost:6333"),
+            qdrant_url=(explicit_url or derived_qdrant_url or "http://localhost:6333"),
             qdrant_api_key=os.getenv("QDRANT_API_KEY") or None,
-            qdrant_collection=os.getenv("QDRANT_COLLECTION", "watched_frames"),
+            # Accept only the new names
+            qdrant_collection=os.getenv("QDRANT_FRAMES_COLLECTION", "watched_frames"),
+            watched_videos_collection=os.getenv("QDRANT_VIDEO_COLLECTION", "watched_videos"),
             embedding_dimension=int(os.getenv("EMBEDDING_DIMENSION", "512")),
             model_name=os.getenv("MODEL_NAME", "openai/clip-vit-base-patch32"),
             model_device=os.getenv("MODEL_DEVICE", "cpu"),
