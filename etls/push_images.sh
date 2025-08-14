@@ -72,9 +72,9 @@ etl_dirs=()
 for dir in "${SCRIPT_DIR}"/[0-9][0-9]_*; do
   # Include ETL if push_image.sh exists (invoke via bash later, so executable bit not required)
   if [[ -d "${dir}" && -f "${dir}/push_image.sh" ]]; then
-    etl_dirs+=("$(basename \"${dir}\")")
+    etl_dirs+=("$(basename "${dir}")")
   fi
-Done
+done
 shopt -u nullglob
 
 if [[ ${#etl_dirs[@]} -eq 0 ]]; then
@@ -117,7 +117,7 @@ for etl in "${etl_dirs[@]}"; do
   [[ "${SKIP_BUILD}" == true ]] && child_args+=(--skip-build)
 
   if [[ ${#BUILD_ARGS[@]} -gt 0 ]]; then
-    child_args+=(--)
+    child_args+=(--) 
     child_args+=("${BUILD_ARGS[@]}")
   fi
 
@@ -138,6 +138,3 @@ if [[ ${#errors[@]} -gt 0 ]]; then
 fi
 
 echo "All ETL images pushed successfully."
-
-
-
