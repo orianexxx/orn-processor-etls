@@ -70,10 +70,11 @@ echo "Discovering ETL subdirectories under ${SCRIPT_DIR}..."
 shopt -s nullglob
 etl_dirs=()
 for dir in "${SCRIPT_DIR}"/[0-9][0-9]_*; do
-  if [[ -d "${dir}" && -x "${dir}/push_image.sh" ]]; then
-    etl_dirs+=("$(basename "${dir}")")
+  # Include ETL if push_image.sh exists (invoke via bash later, so executable bit not required)
+  if [[ -d "${dir}" && -f "${dir}/push_image.sh" ]]; then
+    etl_dirs+=("$(basename \"${dir}\")")
   fi
-done
+Done
 shopt -u nullglob
 
 if [[ ${#etl_dirs[@]} -eq 0 ]]; then
@@ -120,7 +121,8 @@ for etl in "${etl_dirs[@]}"; do
     child_args+=("${BUILD_ARGS[@]}")
   fi
 
-  if ! "${etl_script}" "${child_args[@]}"; then
+  # Invoke via bash so scripts need not be executable
+  if ! bash "${etl_script}" "${child_args[@]}"; then
     echo "Failed to push ${etl}"
     errors+=("${etl}")
     if [[ "${CONTINUE_ON_ERROR}" != true ]]; then
