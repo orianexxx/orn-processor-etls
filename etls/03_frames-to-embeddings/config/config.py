@@ -44,7 +44,11 @@ class ServiceConfig:
     watched_videos_collection: str = "watched_videos"
     embedding_dimension: int = 512
     qdrant_prefer_grpc: bool = False
-    qdrant_timeout_seconds: float = 30.0
+    qdrant_timeout_seconds: float = 60.0
+    qdrant_upsert_max_batch: int = 128
+    qdrant_request_retries: int = 3
+    qdrant_retry_backoff_seconds: float = 0.5
+    qdrant_wait_upsert: bool = True
 
     # Model
     model_name: str = "jinaai/jina-clip-v2"
@@ -130,6 +134,22 @@ class ServiceConfig:
             else:
                 derived_qdrant_url = f"{scheme}://{host_only}"
 
+        # Decide default prefer_grpc based on final URL if not explicitly set
+        prefer_grpc_env = os.getenv("QDRANT_PREFER_GRPC")
+        auto_prefer_grpc = False
+        final_url = (explicit_url or derived_qdrant_url or "http://localhost:6333")
+        is_remote_https = False
+        try:
+            parsed_final = urlparse(final_url)
+            _host = (parsed_final.hostname or "").lower()
+            _scheme = (parsed_final.scheme or "http").lower()
+            if not prefer_grpc_env:
+                # Default to HTTP for remote HTTPS behind ingress
+                auto_prefer_grpc = False
+            is_remote_https = (_scheme == "https" and _host not in {"", "localhost", "127.0.0.1"})
+        except Exception:
+            pass
+
         return cls(
             tmp_dir=tmp_dir,
             frames_tmp_dir=frames_tmp_dir,
@@ -153,7 +173,7 @@ class ServiceConfig:
             job_message_limit=int(os.getenv("JOB_MESSAGE_LIMIT", "100")),
             idle_timeout_seconds=float(os.getenv("IDLE_TIMEOUT_SECONDS", "5.0")),
             exit_on_idle=(os.getenv("EXIT_ON_IDLE", "1").strip().lower() in {"1","true","yes","on"}),
-            qdrant_url=(explicit_url or derived_qdrant_url or "http://localhost:6333"),
+            qdrant_url=final_url,
             qdrant_api_key=os.getenv("QDRANT_API_KEY") or None,
             # Accept only the new names
             # Accept legacy alias QDRANT_COLLECTION for frames collection
@@ -164,8 +184,12 @@ class ServiceConfig:
             ),
             watched_videos_collection=os.getenv("QDRANT_VIDEO_COLLECTION", "watched_videos"),
             embedding_dimension=int(os.getenv("EMBEDDING_DIMENSION", "512")),
-            qdrant_prefer_grpc=(os.getenv("QDRANT_PREFER_GRPC", "0").strip().lower() in {"1","true","yes","on"}),
-            qdrant_timeout_seconds=float(os.getenv("QDRANT_TIMEOUT_SECONDS", "30.0")),
+            qdrant_prefer_grpc=(auto_prefer_grpc if not prefer_grpc_env else (prefer_grpc_env.strip().lower() in {"1","true","yes","on"})),
+            qdrant_timeout_seconds=float(os.getenv("QDRANT_TIMEOUT_SECONDS", "60.0")),
+            qdrant_upsert_max_batch=int(os.getenv("QDRANT_UPSERT_MAX_BATCH", "128")),
+            qdrant_request_retries=int(os.getenv("QDRANT_REQUEST_RETRIES", "3")),
+            qdrant_retry_backoff_seconds=float(os.getenv("QDRANT_RETRY_BACKOFF_SECONDS", "0.5")),
+            qdrant_wait_upsert=(os.getenv("QDRANT_WAIT_UPSERT", "").strip().lower() in {"1","true","yes","on"} if os.getenv("QDRANT_WAIT_UPSERT") is not None else (not is_remote_https)),
             model_name=os.getenv("MODEL_NAME", "openai/clip-vit-base-patch32"),
             model_device=os.getenv("MODEL_DEVICE", "cpu"),
             model_batch_size=int(os.getenv("MODEL_BATCH_SIZE", "32")),

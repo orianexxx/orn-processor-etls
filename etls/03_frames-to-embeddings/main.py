@@ -68,11 +68,32 @@ def ensure_collection(client: QdrantClient, collection: str, dim: int) -> None:
         )
 
 
-def upsert_points(client: QdrantClient, collection: str, points: List[Dict[str, Any]]) -> None:
-    point_structs = [
-        PointStruct(id=p["id"], vector=p["vector"], payload=p["payload"]) for p in points
-    ]
-    client.upsert(collection_name=collection, points=point_structs)
+def upsert_points(
+    client: QdrantClient,
+    collection: str,
+    points: List[Dict[str, Any]],
+    *,
+    max_batch: int = 128,
+    retries: int = 3,
+    backoff: float = 0.5,
+    wait: bool = True,
+) -> None:
+    import time as _t
+    if not points:
+        return
+    point_structs_all = [PointStruct(id=p["id"], vector=p["vector"], payload=p["payload"]) for p in points]
+    for i in range(0, len(point_structs_all), max_batch):
+        batch = point_structs_all[i : i + max_batch]
+        attempt = 0
+        while True:
+            try:
+                client.upsert(collection_name=collection, points=batch, wait=wait)
+                break
+            except Exception as _e:
+                attempt += 1
+                if attempt > retries:
+                    raise
+                _t.sleep(backoff * attempt)
 
 
 # ----------------------------------------------------------------------------
@@ -210,10 +231,19 @@ def handle_message(cfg: ServiceConfig, storage: JsonStorage, body: bytes) -> Non
         client.upsert(
             collection_name=cfg.watched_videos_collection,
             points=[PointStruct(id=video_id, vector=zero_vec, payload=video_payload)],
+            wait=getattr(cfg, "qdrant_wait_upsert", True),
         )
 
         # Upsert frame embeddings
-        upsert_points(client, cfg.qdrant_collection, points)
+        upsert_points(
+            client,
+            cfg.qdrant_collection,
+            points,
+            max_batch=getattr(cfg, "qdrant_upsert_max_batch", 128),
+            retries=getattr(cfg, "qdrant_request_retries", 3),
+            backoff=getattr(cfg, "qdrant_retry_backoff_seconds", 0.5),
+            wait=getattr(cfg, "qdrant_wait_upsert", True),
+        )
         logging.info(f"Upserted {len(points)} frame embeddings to Qdrant for {platform}/{code}")
     except Exception as e:
         logging.error(f"Failed to upsert to Qdrant: {e}. Frame data still saved locally.")
