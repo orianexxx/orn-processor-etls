@@ -178,10 +178,24 @@ echo -e "${YELLOW}Tagging and pushing image to ECR...${NC}"
 echo -e "${YELLOW}Source image: ${IMAGE_NAME}:${TAG}${NC}"
 echo -e "${YELLOW}Target image: ${ECR_REPO}:${TAG}${NC}"
 
-# Ensure the source image exists
+# Ensure the source image exists (build if missing)
 if ! docker image inspect "${IMAGE_NAME}:${TAG}" >/dev/null 2>&1; then
-  echo "Error: Source image ${IMAGE_NAME}:${TAG} does not exist"
-  exit 1
+  echo -e "${YELLOW}Local image ${IMAGE_NAME}:${TAG} not found. Building via build_image.sh...${NC}"
+  if [ -x "${SCRIPT_DIR}/build_image.sh" ]; then
+    if ! "${SCRIPT_DIR}/build_image.sh" -n "${IMAGE_NAME}" -t "${TAG}" ${BUILD_ARGS:+"${BUILD_ARGS[@]}"}; then
+      echo "Error: build_image.sh failed"
+      exit 1
+    fi
+  else
+    if ! bash "${SCRIPT_DIR}/build_image.sh" -n "${IMAGE_NAME}" -t "${TAG}" ${BUILD_ARGS:+"${BUILD_ARGS[@]}"}; then
+      echo "Error: build_image.sh failed (via bash)"
+      exit 1
+    fi
+  fi
+  if ! docker image inspect "${IMAGE_NAME}:${TAG}" >/dev/null 2>&1; then
+    echo "Error: Source image ${IMAGE_NAME}:${TAG} does not exist after build"
+    exit 1
+  fi
 fi
 
 # Remove any existing tags for the target image

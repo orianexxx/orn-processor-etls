@@ -81,27 +81,27 @@ export DOCKER_CLI_EXPERIMENTAL=enabled
 
 # Determine Dockerfile path and build context
 DOCKERFILE_PATH="${SCRIPT_DIR}/Dockerfile"
-ROOT_DIR="$(readlink -f "${SCRIPT_DIR}/../../..")"
-VIDEO_ETLS_DIR="$(readlink -f "${SCRIPT_DIR}/../..")"
+ROOT_DIR="$(readlink -f "${SCRIPT_DIR}/../..")"
+VIDEO_ETLS_DIR="$(readlink -f "${SCRIPT_DIR}/..")"
 
 if [ -n "${CUSTOM_CONTEXT}" ]; then
   BUILD_CONTEXT="${CUSTOM_CONTEXT}"
   # Infer SERVICE_DIR relative to custom context when possible
   # Fallback to service dir relative path from repo root layout
   if [[ "${BUILD_CONTEXT}" == "${ROOT_DIR}"* ]]; then
-    SERVICE_DIR_ARG="video-etls/image/02_video-to-frames"
+    SERVICE_DIR_ARG="etls/02_video-to-frames"
   elif [[ "${BUILD_CONTEXT}" == "${VIDEO_ETLS_DIR}"* ]]; then
-    SERVICE_DIR_ARG="image/02_video-to-frames"
+    SERVICE_DIR_ARG="02_video-to-frames"
   elif [[ "${BUILD_CONTEXT}" == "${SCRIPT_DIR}"* ]]; then
     SERVICE_DIR_ARG="."
   else
     SERVICE_DIR_ARG="."
   fi
 elif [ "${CONTEXT_MODE}" = "root" ]; then
-  # Use video-etls directory as the build context to avoid sending the entire repo
+  # Use etls directory as the build context to avoid sending the entire repo
   # while still allowing COPY of service files via SERVICE_DIR
   BUILD_CONTEXT="${VIDEO_ETLS_DIR}"
-  SERVICE_DIR_ARG="image/02_video-to-frames"
+  SERVICE_DIR_ARG="02_video-to-frames"
 else
   BUILD_CONTEXT="${SCRIPT_DIR}"
   SERVICE_DIR_ARG="."

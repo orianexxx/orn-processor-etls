@@ -45,7 +45,7 @@ class ServiceConfig:
     embedding_dimension: int = 512
     qdrant_prefer_grpc: bool = False
     qdrant_timeout_seconds: float = 60.0
-    qdrant_upsert_max_batch: int = 128
+    qdrant_upsert_max_batch: int = 32
     qdrant_request_retries: int = 3
     qdrant_retry_backoff_seconds: float = 0.5
     qdrant_wait_upsert: bool = True
@@ -185,14 +185,14 @@ class ServiceConfig:
             watched_videos_collection=os.getenv("QDRANT_VIDEO_COLLECTION", "watched_videos"),
             embedding_dimension=int(os.getenv("EMBEDDING_DIMENSION", "512")),
             qdrant_prefer_grpc=(auto_prefer_grpc if not prefer_grpc_env else (prefer_grpc_env.strip().lower() in {"1","true","yes","on"})),
-            qdrant_timeout_seconds=float(os.getenv("QDRANT_TIMEOUT_SECONDS", "60.0")),
-            qdrant_upsert_max_batch=int(os.getenv("QDRANT_UPSERT_MAX_BATCH", "128")),
-            qdrant_request_retries=int(os.getenv("QDRANT_REQUEST_RETRIES", "3")),
-            qdrant_retry_backoff_seconds=float(os.getenv("QDRANT_RETRY_BACKOFF_SECONDS", "0.5")),
+            qdrant_timeout_seconds=float(os.getenv("QDRANT_TIMEOUT_SECONDS", os.getenv("QDRANT_TIMEOUT", "60.0"))),
+            qdrant_upsert_max_batch=int(os.getenv("QDRANT_UPSERT_MAX_BATCH", "32")),
+            qdrant_request_retries=int(os.getenv("QDRANT_REQUEST_RETRIES", os.getenv("MAX_RETRIES", "3"))),
+            qdrant_retry_backoff_seconds=float(os.getenv("QDRANT_RETRY_BACKOFF_SECONDS", os.getenv("RETRY_BACKOFF_BASE", "0.5"))),
             qdrant_wait_upsert=(os.getenv("QDRANT_WAIT_UPSERT", "").strip().lower() in {"1","true","yes","on"} if os.getenv("QDRANT_WAIT_UPSERT") is not None else (not is_remote_https)),
-            model_name=os.getenv("MODEL_NAME", "openai/clip-vit-base-patch32"),
+            model_name=os.getenv("MODEL_NAME", "jinaai/jina-clip-v2"),
             model_device=os.getenv("MODEL_DEVICE", "cpu"),
             model_batch_size=int(os.getenv("MODEL_BATCH_SIZE", "32")),
-            health_check_port=int(os.getenv("HEALTH_CHECK_PORT", "8081")),
+            health_check_port=int(os.getenv("HEALTH_CHECK_PORT", "8080")),
             log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
         )

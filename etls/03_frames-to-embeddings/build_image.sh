@@ -58,15 +58,15 @@ export DOCKER_BUILDKIT=1
 export DOCKER_CLI_EXPERIMENTAL=enabled
 
 DOCKERFILE_PATH="${SCRIPT_DIR}/Dockerfile"
-ROOT_DIR="$(readlink -f "${SCRIPT_DIR}/../../..")"
-VIDEO_ETLS_DIR="$(readlink -f "${SCRIPT_DIR}/../..")"
+ROOT_DIR="$(readlink -f "${SCRIPT_DIR}/../..")"
+VIDEO_ETLS_DIR="$(readlink -f "${SCRIPT_DIR}/..")"
 
 if [ -n "${CUSTOM_CONTEXT}" ]; then
   BUILD_CONTEXT="${CUSTOM_CONTEXT}"
   if [[ "${BUILD_CONTEXT}" == "${ROOT_DIR}"* ]]; then
-    SERVICE_DIR_ARG="video-etls/image/03_frames-to-embeddings"
+    SERVICE_DIR_ARG="etls/03_frames-to-embeddings"
   elif [[ "${BUILD_CONTEXT}" == "${VIDEO_ETLS_DIR}"* ]]; then
-    SERVICE_DIR_ARG="image/03_frames-to-embeddings"
+    SERVICE_DIR_ARG="03_frames-to-embeddings"
   elif [[ "${BUILD_CONTEXT}" == "${SCRIPT_DIR}"* ]]; then
     SERVICE_DIR_ARG="."
   else
@@ -74,7 +74,7 @@ if [ -n "${CUSTOM_CONTEXT}" ]; then
   fi
 elif [ "${CONTEXT_MODE}" = "root" ]; then
   BUILD_CONTEXT="${VIDEO_ETLS_DIR}"
-  SERVICE_DIR_ARG="image/03_frames-to-embeddings"
+  SERVICE_DIR_ARG="03_frames-to-embeddings"
 else
   BUILD_CONTEXT="${SCRIPT_DIR}"
   SERVICE_DIR_ARG="."
