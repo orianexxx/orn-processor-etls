@@ -25,19 +25,19 @@ class ServiceConfig:
     rabbitmq_port: int
     rabbitmq_username: str
     rabbitmq_password: str
-    rabbitmq_queue: str
     rabbitmq_vhost: str
+    rabbitmq_queue_name: str
+    rabbitmq_dlq_exchange_name: str
+    rabbitmq_dlq_exchange_routing_key: str
+    rabbitmq_next_queue_exchange_name: str
+    rabbitmq_next_queue_exchange_routing_key: str
     # DLQ
     rabbitmq_enable_dlq: bool
-    rabbitmq_dlq_name: str
-    rabbitmq_dlq_exchange: str
     rabbitmq_max_retries: int
     rabbitmq_retry_ttl_base: int
     rabbitmq_retry_ttl_multiplier: float
     rabbitmq_retry_ttl_max: int
     rabbitmq_permanent_dlq_name: str
-    # Next stage queue (03: frames-to-embeddings)
-    rabbitmq_next_queue: str
 
     # Processing
     min_frames: int
@@ -87,18 +87,19 @@ class ServiceConfig:
             rabbitmq_port=int(os.getenv("RABBITMQ_PORT", "5672")),
             rabbitmq_username=os.getenv("RABBITMQ_USERNAME", "guest"),
             rabbitmq_password=os.getenv("RABBITMQ_PASSWORD", "guest"),
-            rabbitmq_queue=queue_name,
             rabbitmq_vhost=os.getenv("RABBITMQ_VHOST", "/"),
+            rabbitmq_queue_name=os.getenv("RABBITMQ_QUEUE_NAME", "video-to-frames.q"),
+            rabbitmq_dlq_exchange_name=os.getenv("RABBITMQ_DLQ_EXCHANGE_NAME", "video-to-frames.dlq"),
+            rabbitmq_dlq_exchange_routing_key=os.getenv("RABBITMQ_DLQ_EXCHANGE_ROUTING_KEY", "video-to-frames"),
+            rabbitmq_next_queue_exchange_name=os.getenv("RABBITMQ_NEXT_QUEUE_EXCHANGE_NAME", "frames-to-embeddings.qx"),
+            rabbitmq_next_queue_exchange_routing_key=os.getenv("RABBITMQ_NEXT_QUEUE_EXCHANGE_ROUTING_KEY", "frames-to-embeddings"),
             rabbitmq_enable_dlq=cls._get_bool("DLQ_ENABLED", True),
-            rabbitmq_dlq_name=os.getenv("DLQ_QUEUE_NAME", f"{queue_name}.dlq"),
-            rabbitmq_dlq_exchange=dlx_value,
             # Set to 0 to disable app-level retries (recommended)
             rabbitmq_max_retries=int(os.getenv("MAX_RETRIES", "0")),
             rabbitmq_retry_ttl_base=int(os.getenv("RETRY_BACKOFF_BASE", "60000")),
             rabbitmq_retry_ttl_multiplier=float(os.getenv("RETRY_BACKOFF_MULTIPLIER", "2.0")),
             rabbitmq_retry_ttl_max=int(os.getenv("RETRY_BACKOFF_MAX", "300000")),
             rabbitmq_permanent_dlq_name=os.getenv("PERMANENT_DLQ_NAME", f"{queue_name}.permanent-dlq"),
-            rabbitmq_next_queue=next_queue_name,
             # Processing
             min_frames=int(os.getenv("MIN_FRAMES", os.getenv("ORIANE_MIN_FRAMES", "5"))),
             scene_thresh=float(os.getenv("SCENE_THRESH", os.getenv("ORIANE_SCENE_THRESH", "0.12"))),

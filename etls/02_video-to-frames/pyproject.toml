@@ -3,8 +3,7 @@ name = "video-to-frames-etl"
 version = "0.1.0"
 description = "Oriane video-to-frames ETL"
 authors = ["Oriane Team <dev@oriane.com>"]
-# Disable packaging; use poetry only for dependency management
-package-mode = false
+packages = []
 
 [tool.poetry.dependencies]
 python = ">=3.11,<3.13"

@@ -33,15 +33,13 @@ class RabbitMQClient:
         username: str = "guest",
         password: str = "guest",
         queue_name: str = "video-processing",
-        exchange: str = "",
+        dlq_exchange_name: str = "video-processing.dlq",
+        dlq_exchange_routing_key: str = "video-processing",
         routing_key: Optional[str] = None,
         # Connection extras
         virtual_host: str = "/",
         protocol: Optional[str] = None,  # amqp | amqps
-        # DLQ configuration
         enable_dlq: bool = True,
-        dlq_name: Optional[str] = None,
-        dlq_exchange: Optional[str] = None,
         max_retries: int = 3,
         retry_ttl_base: int = 5000,  # Base TTL in milliseconds
         retry_ttl_multiplier: float = 2.0,  # Exponential backoff multiplier
@@ -49,7 +47,7 @@ class RabbitMQClient:
         permanent_dlq_name: Optional[str] = None,
     ):
         """Initialize RabbitMQ client.
-        
+
         Args:
             host: RabbitMQ server host
             port: RabbitMQ server port
@@ -74,31 +72,29 @@ class RabbitMQClient:
         self.username = username
         self.password = password
         self.queue_name = queue_name
-        self.exchange = exchange
         self.routing_key = routing_key or queue_name
-        
+
         # Connection extras
         self.virtual_host = virtual_host or "/"
         self.protocol = (protocol or "amqp").lower()
-        
+
         # DLQ configuration
         self.enable_dlq = enable_dlq
-        self.dlq_name = dlq_name or f"{queue_name}.dlq"
         # Use default exchange for DLQ to avoid exchange declare permissions
-        self.dlq_exchange = ""
+        self.dlq_exchange = dlq_exchange_name
         # Default exchange routes by queue name
-        self.dlq_routing_key = self.dlq_name
+        self.dlq_routing_key = dlq_exchange_routing_key
         self.max_retries = max_retries
         self.retry_ttl_base = retry_ttl_base
         self.retry_ttl_multiplier = retry_ttl_multiplier
         self.retry_ttl_max = retry_ttl_max
         self.permanent_dlq_name = permanent_dlq_name or f"{queue_name}.failed"
-        
+
         # Retry queue configuration
         self.retry_queue_name = f"{queue_name}.retry"
         # Publish to retry queue via default exchange to avoid exchange declares
         self.retry_exchange = ""
-        
+
         self.connection: Optional[pika.BlockingConnection] = None
         self.channel: Optional[pika.channel.Channel] = None
 
@@ -107,7 +103,7 @@ class RabbitMQClient:
 
     def connect(self) -> bool:
         """Connect to RabbitMQ server.
-        
+
         Returns:
             True if connected successfully
         """
@@ -132,7 +128,7 @@ class RabbitMQClient:
                     else:
                         logger.error("RabbitMQ host '%s' not resolvable and no fallback provided", self.host)
                         # Proceed anyway and let pika raise a meaningful error
-            
+
             credentials = pika.PlainCredentials(self.username, self.password)
             ssl_options = None
             if self.protocol == "amqps":
@@ -154,23 +150,23 @@ class RabbitMQClient:
 
             self.connection = pika.BlockingConnection(parameters)
             self.channel = self.connection.channel()
-            
+
             # Do not declare or passively check any queues here to avoid requiring
             # 'configure' permission. Infrastructure must pre-create queues.
             # We connect and defer errors to the first consume/publish action.
-            
+
             logger.info(f"Connected to RabbitMQ at {self.host}:{self.port}")
             if self.enable_dlq:
-                logger.info(f"DLQ enabled: {self.dlq_name}, max retries: {self.max_retries}")
+                logger.info(f"DLQ enabled: {self.dlq_exchange}, max retries: {self.max_retries}")
             return True
-            
+
         except Exception as e:
             logger.error(f"Failed to connect to RabbitMQ: {e}")
             return False
 
     def _setup_dlq_infrastructure(self) -> None:
         """No-op DLQ setup.
-        
+
         To avoid requiring 'configure' permission in production, we do not declare
         any queues or exchanges here. DLQ queues are assumed to be pre-provisioned
         by infrastructure. If they are missing, DLQ send operations will still
@@ -181,19 +177,19 @@ class RabbitMQClient:
 
     def calculate_exponential_backoff(self, retry_count: int) -> int:
         """Calculate exponential backoff time based on retry count.
-        
+
         Args:
             retry_count: Current retry attempt number
-            
+
         Returns:
             Backoff time in milliseconds
         """
         if retry_count <= 0:
             return self.retry_ttl_base
-        
+
         # Calculate exponential backoff
         backoff = int(self.retry_ttl_base * (self.retry_ttl_multiplier ** retry_count))
-        
+
         # Cap at maximum TTL
         return min(backoff, self.retry_ttl_max)
 
@@ -206,21 +202,21 @@ class RabbitMQClient:
         retry_after_ms: Optional[int] = None
     ) -> bool:
         """Send a message to the Dead Letter Queue with retry metadata.
-        
+
         Args:
             data: Original message data
             failure_reason: Reason for the failure
             retry_count: Current retry attempt count
             original_error: Original error message/traceback
             retry_after_ms: Custom retry delay in milliseconds (uses exponential backoff if None)
-            
+
         Returns:
             True if message sent to DLQ successfully
         """
         if not self.channel or not self.enable_dlq:
             logger.warning("RabbitMQ not connected or DLQ not enabled")
             return False
-        
+
         try:
             # Build a tolerant label for logs
             if isinstance(data, dict):
@@ -237,7 +233,7 @@ class RabbitMQClient:
                     f"Message exceeded max retries ({self.max_retries}), "
                     f"sending to permanent DLQ: {msg_label}"
                 )
-                
+
                 headers = {
                     "x-death-reason": failure_reason,
                     "x-retry-count": retry_count,
@@ -245,28 +241,28 @@ class RabbitMQClient:
                     "x-failed-at": datetime.utcnow().isoformat(),
                     "x-max-retries-exceeded": True,
                 }
-                
+
                 properties = pika.BasicProperties(
                     delivery_mode=2,  # Persistent
                     content_type="application/json",
                     headers=headers,
                     timestamp=int(time.time()),
                 )
-                
+
                 self.channel.basic_publish(
                     exchange="",  # Use default exchange for direct queue routing
                     routing_key=self.permanent_dlq_name,
                     body=json.dumps(data),
                     properties=properties,
                 )
-                
+
                 logger.info(f"Message sent to permanent DLQ: {msg_label}")
                 return True
-            
+
             # Calculate retry delay
             if retry_after_ms is None:
                 retry_after_ms = self.calculate_exponential_backoff(retry_count)
-            
+
             # Prepare headers with retry metadata
             headers = {
                 "x-death-reason": failure_reason,
@@ -275,11 +271,11 @@ class RabbitMQClient:
                 "x-last-retry-at": datetime.utcnow().isoformat(),
                 "x-next-retry-after-ms": retry_after_ms,
             }
-            
+
             # Add original message timestamp if not present (only for dict payloads)
             if isinstance(data, dict) and "x-original-timestamp" not in data:
                 headers["x-original-timestamp"] = datetime.utcnow().isoformat()
-            
+
             properties = pika.BasicProperties(
                 delivery_mode=2,  # Persistent
                 content_type="application/json",
@@ -287,7 +283,7 @@ class RabbitMQClient:
                 timestamp=int(time.time()),
                 expiration=str(retry_after_ms),  # Per-message TTL override
             )
-            
+
             # Send to retry queue only when there are retries left
             if self.max_retries > 0 and retry_count < self.max_retries:
                 self.channel.basic_publish(
@@ -298,7 +294,7 @@ class RabbitMQClient:
                 )
             else:
                 # If retries are disabled or exhausted, send directly to DLQ (or permanent DLQ when enabled)
-                target_queue = self.permanent_dlq_name if self.max_retries > 0 else self.dlq_name
+                target_queue = self.permanent_dlq_name if self.max_retries > 0 else self.dlq_exchange_name
                 properties = pika.BasicProperties(
                     delivery_mode=2,
                     content_type="application/json",
@@ -310,23 +306,23 @@ class RabbitMQClient:
                     body=json.dumps(data),
                     properties=properties,
                 )
-            
+
             logger.info(
                 f"Message sent to DLQ for retry #{retry_count + 1} "
                 f"(retry after {retry_after_ms}ms): {msg_label}"
             )
             return True
-            
+
         except Exception as e:
             logger.error(f"Error sending message to DLQ: {e}")
             return False
 
     def get_retry_count_from_headers(self, properties) -> int:
         """Extract retry count from message headers.
-        
+
         Args:
             properties: Message properties from RabbitMQ
-            
+
         Returns:
             Retry count (0 if not found)
         """
@@ -334,13 +330,15 @@ class RabbitMQClient:
             return properties.headers.get("x-retry-count", 0)
         return 0
 
-    def send_message(self, data: Dict[str, Any], persistent: bool = True) -> bool:
+    def send_message(self, exchange_name: str, routing_key: str, data: Dict[str, Any], persistent: bool = True) -> bool:
         """Send a message to the queue.
-        
+
         Args:
+            exchange_name: Exchange name to send to
+            routing_key: Routing key of the exchange
             data: Message data as dictionary
             persistent: Make message persistent
-            
+
         Returns:
             True if message sent successfully
         """
@@ -353,27 +351,27 @@ class RabbitMQClient:
                 delivery_mode=2 if persistent else 1,  # 2 = persistent
                 content_type="application/json",
             )
-            
+
             self.channel.basic_publish(
-                exchange=self.exchange,
-                routing_key=self.routing_key,
+                exchange=exchange_name,
+                routing_key=routing_key,
                 body=json.dumps(data),
                 properties=properties,
             )
-            
+
             logger.debug(f"Message sent: {data.get('video_id', 'unknown')}")
             return True
-            
+
         except Exception as e:
             logger.error(f"Error sending message: {e}")
             return False
 
     def receive_message(self, auto_ack: bool = False) -> Optional[Any]:
         """Receive a single message from the queue.
-        
+
         Args:
             auto_ack: Automatically acknowledge message
-            
+
         Returns:
             Message data or None if no message
         """
@@ -386,7 +384,7 @@ class RabbitMQClient:
                 queue=self.queue_name,
                 auto_ack=auto_ack
             )
-            
+
             if method:
                 data = json.loads(body.decode('utf-8'))
                 if isinstance(data, dict):
@@ -395,14 +393,14 @@ class RabbitMQClient:
                     logger.debug(f"Message received (batch size={len(data)})")
                 else:
                     logger.debug("Message received (unknown shape)")
-                
+
                 if not auto_ack:
                     self.channel.basic_ack(delivery_tag=method.delivery_tag)
-                    
+
                 return data
-                
+
             return None
-            
+
         except Exception as e:
             logger.error(f"Error receiving message: {e}")
             return None
@@ -415,7 +413,7 @@ class RabbitMQClient:
         exit_on_idle: bool = False,
     ) -> None:
         """Start consuming messages with a callback.
-        
+
         Args:
             callback: Function to call for each message
             auto_ack: Automatically acknowledge messages
@@ -509,7 +507,7 @@ class RabbitMQClient:
                         else:
                             # Default behavior: requeue the message
                             self.channel.basic_nack(delivery_tag=method.delivery_tag, requeue=True)
-            
+
         except KeyboardInterrupt:
             logger.info("Stopping message consumption...")
             try:
@@ -541,7 +539,7 @@ class MockRabbitMQClient:
         """Initialize mock client."""
         self.queue_name = kwargs.get("queue_name", "video-processing")
         self.enable_dlq = kwargs.get("enable_dlq", True)
-        self.dlq_name = kwargs.get("dlq_name", f"{self.queue_name}.dlq")
+        self.dlq_exchange_name = kwargs.get("dlq_exchange_name", f"{self.queue_name}.dlq")
         self.max_retries = kwargs.get("max_retries", 3)
         self.retry_ttl_base = kwargs.get("retry_ttl_base", 5000)
         self.retry_ttl_multiplier = kwargs.get("retry_ttl_multiplier", 2.0)
@@ -631,12 +629,12 @@ def create_client(
     **kwargs
 ) -> RabbitMQClient:
     """Factory function to create appropriate RabbitMQ client.
-    
+
     Args:
         host: RabbitMQ server host
         use_mock: Force use of mock client
         **kwargs: Additional client parameters
-        
+
     Returns:
         RabbitMQClient or MockRabbitMQClient instance
     """

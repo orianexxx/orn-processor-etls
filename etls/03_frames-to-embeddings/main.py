@@ -294,16 +294,13 @@ def run_service() -> None:
         port=cfg.mq_port,
         username=cfg.mq_user,
         password=cfg.mq_pass,
-        queue_name=cfg.mq_queue,
-        # DLQ defaults: enable but no app-level retries by default, like 01/02
-        enable_dlq=True,
-        dlq_name=f"{cfg.mq_queue}.dlq",
-        # Avoid exchange declares by using default exchange in client
+        queue_name=cfg.rabbitmq_queue_name,
+        dlq_exchange_name=cfg.rabbitmq_dlq_exchange_name,
         max_retries=int(os.getenv("MAX_RETRIES", "0")),
         retry_ttl_base=int(os.getenv("RETRY_BACKOFF_BASE", "60000")),
         retry_ttl_multiplier=float(os.getenv("RETRY_BACKOFF_MULTIPLIER", "2.0")),
         retry_ttl_max=int(os.getenv("RETRY_BACKOFF_MAX", "300000")),
-        permanent_dlq_name=os.getenv("PERMANENT_DLQ_NAME", f"{cfg.mq_queue}.permanent-dlq"),
+        permanent_dlq_name=os.getenv("PERMANENT_DLQ_NAME", f"{cfg.rabbitmq_queue_name}.permanent-dlq"),
     )
 
     if not mq_client.connect():
@@ -320,7 +317,7 @@ def run_service() -> None:
             # Signal to stop via KeyboardInterrupt; client will re-raise for us
             raise KeyboardInterrupt("Message limit reached")
 
-    logging.info("Frames→Embeddings service started. Waiting for messages on '%s'...", cfg.mq_queue)
+    logging.info("Frames→Embeddings service started. Waiting for messages on '%s'...", cfg.rabbitmq_queue_name)
 
     try:
         mq_client.consume_messages(

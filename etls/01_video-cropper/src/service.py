@@ -122,15 +122,12 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
         port=config.rabbitmq_port,
         username=config.rabbitmq_username,
         password=config.rabbitmq_password,
-        queue_name=config.rabbitmq_queue,
-        enable_dlq=config.rabbitmq_enable_dlq,
-        dlq_name=config.rabbitmq_dlq_name,
-        dlq_exchange=config.rabbitmq_dlq_exchange,
+        queue_name=config.rabbitmq_queue_name,
+        dlq_exchange_name=config.rabbitmq_dlq_exchange_name,
         max_retries=config.rabbitmq_max_retries,
         retry_ttl_base=config.rabbitmq_retry_ttl_base,
         retry_ttl_multiplier=config.rabbitmq_retry_ttl_multiplier,
         retry_ttl_max=config.rabbitmq_retry_ttl_max,
-        permanent_dlq_name=config.rabbitmq_permanent_dlq_name,
     )
 
     # Initialize a producer client to publish to the next stage queue (02: video-to-frames)
@@ -185,7 +182,7 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
         logger.critical("Failed to connect to RabbitMQ")
         sys.exit(1)
 
-    logger.info("RabbitMQ connected", queue=config.rabbitmq_queue)
+    logger.info("RabbitMQ connected", queue=config.rabbitmq_queue_name)
 
     # Connect the producer for the next queue
     if not mq_next_client.connect():
@@ -480,7 +477,11 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
                 }
                 # Publish to next stage queue (02 service)
                 try:
-                    sent = mq_next_client.send_message(next_message)
+                    sent = mq_next_client.send_message(
+                        config.rabbitmq_next_queue_exchange_name,
+                        config.rabbitmq_next_queue_exchange_routing_key,
+                        next_message
+                    )
                     if sent:
                         logger.info("Next-stage message published", next_queue=next_queue_name, video_id=video_id)
                     else:
@@ -539,7 +540,7 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
                 raise KeyboardInterrupt("Message limit reached")
 
     try:
-        logger.info("Starting message consumption", queue=config.rabbitmq_queue)
+        logger.info("Starting message consumption", queue=config.rabbitmq_queue_name)
         # Exit when idle to allow pods to terminate when queue is empty
         mq_client.consume_messages(process_message, exit_on_idle=True)
     except KeyboardInterrupt as e:

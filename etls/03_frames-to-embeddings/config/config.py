@@ -31,8 +31,10 @@ class ServiceConfig:
     mq_port: int = 5672
     mq_user: str = "guest"
     mq_pass: str = "guest"
-    mq_queue: str = "frames-to-embeddings"
     mq_vhost: str = "/"
+    rabbitmq_queue_name: str = "frames-to-embeddings"
+    rabbitmq_dlq_exchange_name: str = "frames-to-embeddings.dlx"
+    rabbitmq_dlq_exchange_routing_key: str = "frames-to-embeddings"
     job_message_limit: int = 100
     idle_timeout_seconds: float = 5.0
     exit_on_idle: bool = True
@@ -157,7 +159,9 @@ class ServiceConfig:
             mq_port=int(os.getenv("RABBITMQ_PORT", "5672")),
             mq_user=os.getenv("RABBITMQ_USERNAME", os.getenv("RABBITMQ_DEFAULT_USER", "guest")),
             mq_pass=os.getenv("RABBITMQ_PASSWORD", os.getenv("RABBITMQ_DEFAULT_PASS", "guest")),
-            mq_queue=os.getenv("RABBITMQ_QUEUE", "frames-to-embeddings"),
+            rabbitmq_queue_name=os.getenv("RABBITMQ_QUEUE_NAME", "frames-to-embeddings.q"),
+            rabbitmq_dlq_exchange_name=os.getenv("RABBITMQ_DLQ_EXCHANGE_NAME", "frames-to-embeddings.dlq"),
+            rabbitmq_dlq_exchange_routing_key=os.getenv("RABBITMQ_DLQ_EXCHANGE_ROUTING_KEY", "frames-to-embeddings"),
             mq_vhost=os.getenv("RABBITMQ_VHOST", "/"),
             job_message_limit=int(os.getenv("JOB_MESSAGE_LIMIT", "100")),
             idle_timeout_seconds=float(os.getenv("IDLE_TIMEOUT_SECONDS", "5.0")),

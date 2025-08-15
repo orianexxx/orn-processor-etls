@@ -95,16 +95,14 @@ class AppConfig:
     rabbitmq_port: int = 5672
     rabbitmq_username: str = "guest"
     rabbitmq_password: str = "guest"
-    rabbitmq_queue: str = "video-processing"
-    # Next stage queue (02: video-to-frames)
-    rabbitmq_next_queue: str = "video-to-frames"
+    rabbitmq_queue_name: str = "video-cropper.q"
+    rabbitmq_dlq_exchange_name: str = "video-cropper.dlx"
+    rabbitmq_dlq_exchange_routing_key: str = "video-cropper"
+    rabbitmq_next_queue_exchange_name: str = "video-to-frames.qx"
+    rabbitmq_next_queue_exchange_routing_key: str = "video-to-frames"
 
     # Pod lifecycle control
     job_message_limit: int = 100
-
-    # DLQ settings
-    dlq_enabled: bool = True
-    dlq_queue_name: str = "video-processing-dlq"
 
     # Retry settings
     max_retries: int = 3
@@ -158,10 +156,6 @@ class AppConfig:
             or os.getenv("AWS_S3_ENDPOINT")
         )
 
-        # Derive queue name early to build consistent DLQ defaults
-        queue_name = os.getenv("RABBITMQ_QUEUE", "video-cropper")
-        next_queue_name = os.getenv("RABBITMQ_NEXT_QUEUE", "video-to-frames")
-
         return cls(
             input_path=Path(os.getenv("INPUT_PATH")),
             output_path=Path(os.getenv("OUTPUT_PATH")),
@@ -189,11 +183,12 @@ class AppConfig:
             rabbitmq_port=int(os.getenv("RABBITMQ_PORT", "5672")),
             rabbitmq_username=os.getenv("RABBITMQ_USERNAME", "guest"),
             rabbitmq_password=os.getenv("RABBITMQ_PASSWORD", "guest"),
-            rabbitmq_queue=queue_name,
-            rabbitmq_next_queue=next_queue_name,
+            rabbitmq_queue_name=os.getenv("RABBITMQ_QUEUE_NAME", "video-cropper.q"),
+            rabbitmq_dlq_exchange_name=os.getenv("RABBITMQ_DLQ_EXCHANGE_NAME", "video-cropper.dlq"),
+            rabbitmq_dlq_exchange_routing_key=os.getenv("RABBITMQ_DLQ_EXCHANGE_ROUTING_KEY", "video-cropper"),
+            rabbitmq_next_queue_exchange_name=os.getenv("RABBITMQ_NEXT_QUEUE_EXCHANGE_NAME", "video-to-frames.qx"),
+            rabbitmq_next_queue_exchange_routing_key=os.getenv("RABBITMQ_NEXT_QUEUE_EXCHANGE_ROUTING_KEY", "video-to-frames"),
             job_message_limit=int(os.getenv("JOB_MESSAGE_LIMIT", "100")),
-            dlq_enabled=os.getenv("DLQ_ENABLED", "true").lower() == "true",
-            dlq_queue_name=os.getenv("DLQ_QUEUE_NAME", f"{queue_name}.dlq"),
             # Default to 0 (no app-level retries) to avoid hot-loop
             max_retries=int(os.getenv("MAX_RETRIES", "0")),
             retry_backoff_base=int(os.getenv("RETRY_BACKOFF_BASE", "60")),
@@ -277,17 +272,17 @@ class ServiceConfig:
         rabbitmq_protocol: str = "amqp",
         rabbitmq_username: str = "guest",
         rabbitmq_password: str = "guest",
-        rabbitmq_queue: str = "video-processing",
+        rabbitmq_queue_name: str = "video-cropper.q",
+        rabbitmq_dlq_exchange_name: str = "video-cropper.dlx",
+        rabbitmq_dlq_exchange_routing_key: str = "video-cropper",
+        rabbitmq_next_queue_exchange_name: str = "video-to-frames.qx",
+        rabbitmq_next_queue_exchange_routing_key: str = "video-to-frames",
         job_message_limit: int = 100,
-        dlq_enabled: bool = True,
-        dlq_queue_name: str = "video-processing-dlq",
         max_retries: int = 3,
         retry_backoff_base: int = 60,
         health_check_port: int = 8080,
         metrics_enabled: bool = True,
         log_level: str = "INFO",
-        # New: next-stage queue name
-        rabbitmq_next_queue: str = "video-to-frames",
     ):
         """Initialize service configuration.
 
@@ -332,30 +327,23 @@ class ServiceConfig:
         self.rabbitmq_protocol = rabbitmq_protocol
         self.rabbitmq_username = rabbitmq_username
         self.rabbitmq_password = rabbitmq_password
-        self.rabbitmq_queue = rabbitmq_queue
-        self.rabbitmq_next_queue = rabbitmq_next_queue
-        # Queue to publish next-stage message to (02 service)
-        self.rabbitmq_next_queue = os.getenv("RABBITMQ_NEXT_QUEUE", "video-to-frames")
+        self.rabbitmq_queue_name = rabbitmq_queue_name
+        self.rabbitmq_dlq_exchange_name = rabbitmq_dlq_exchange_name
+        self.rabbitmq_dlq_exchange_routing_key = rabbitmq_dlq_exchange_routing_key
+        self.rabbitmq_next_queue_exchange_name = rabbitmq_next_queue_exchange_name
+        self.rabbitmq_next_queue_exchange_routing_key = rabbitmq_next_queue_exchange_routing_key
         self.job_message_limit = job_message_limit
-        self.dlq_enabled = dlq_enabled
-        self.dlq_queue_name = dlq_queue_name
         self.max_retries = max_retries
         self.retry_backoff_base = retry_backoff_base
         self.health_check_port = health_check_port
         self.metrics_enabled = metrics_enabled
         self.log_level = log_level
 
-        # Add RabbitMQ DLQ specific attributes
-        self.rabbitmq_enable_dlq = dlq_enabled
-        self.rabbitmq_dlq_name = dlq_queue_name
-        # Use default exchange for DLQ publishing (no explicit exchange)
-        self.rabbitmq_dlq_exchange = ""
         # Default to 0 (no app-level retries) to avoid hot-loop; configurable via env
         self.rabbitmq_max_retries = max_retries
         self.rabbitmq_retry_ttl_base = retry_backoff_base * 1000  # Convert to milliseconds
         self.rabbitmq_retry_ttl_multiplier = 2
         self.rabbitmq_retry_ttl_max = 3600000  # 1 hour in milliseconds
-        self.rabbitmq_permanent_dlq_name = f"{rabbitmq_queue}.permanent-dlq"
 
     @classmethod
     def from_env(cls, env_file: Optional[Path] = None) -> "ServiceConfig":
@@ -398,10 +386,12 @@ class ServiceConfig:
                 rabbitmq_port=app_config.rabbitmq_port,
                 rabbitmq_username=app_config.rabbitmq_username,
                 rabbitmq_password=app_config.rabbitmq_password,
-                rabbitmq_queue=app_config.rabbitmq_queue,
+                rabbitmq_queue_name = app_config.rabbitmq_queue_name,
+                rabbitmq_dlq_exchange_name = app_config.rabbitmq_dlq_exchange_name,
+                rabbitmq_dlq_exchange_routing_key = app_config.rabbitmq_dlq_exchange_routing_key,
+                rabbitmq_next_queue_exchange_name = app_config.rabbitmq_next_queue_exchange_name,
+                rabbitmq_next_queue_exchange_routing_key = app_config.rabbitmq_next_queue_exchange_routing_key,
                 job_message_limit=app_config.job_message_limit,
-                dlq_enabled=app_config.dlq_enabled,
-                dlq_queue_name=app_config.dlq_queue_name,
                 max_retries=app_config.max_retries,
                 retry_backoff_base=app_config.retry_backoff_base,
                 health_check_port=app_config.health_check_port,
@@ -423,10 +413,6 @@ class ServiceConfig:
             or os.getenv("AWS_S3_ENDPOINT_URL")
             or os.getenv("AWS_S3_ENDPOINT")
         )
-
-        # Derive queue name early to build consistent DLQ defaults
-        queue_name_fb = os.getenv("RABBITMQ_QUEUE", "video-cropper")
-        next_queue_name_fb = os.getenv("RABBITMQ_NEXT_QUEUE", "video-to-frames")
 
         return cls(
             tmp_dir=Path(os.getenv("CROP_TMP_DIR", tmp_dir)),
@@ -451,11 +437,12 @@ class ServiceConfig:
             rabbitmq_protocol=os.getenv("RABBITMQ_PROTOCOL", "amqp"),
             rabbitmq_username=os.getenv("RABBITMQ_USERNAME", "guest"),
             rabbitmq_password=os.getenv("RABBITMQ_PASSWORD", "guest"),
-            rabbitmq_queue=queue_name_fb,
-            rabbitmq_next_queue=next_queue_name_fb,
+            rabbitmq_queue_name=os.getenv("RABBITMQ_QUEUE_NAME", "video-cropper.q"),
+            rabbitmq_dlq_exchange_name=os.getenv("RABBITMQ_DLQ_EXCHANGE_NAME", "video-cropper.dlq"),
+            rabbitmq_dlq_exchange_routing_key=os.getenv("RABBITMQ_DLQ_EXCHANGE_ROUTING_KEY", "video-cropper.dlq"),
+            rabbitmq_next_queue_exchange_name=os.getenv("RABBITMQ_NEXT_QUEUE_EXCHANGE_NAME", "video-cropper.qx"),
+            rabbitmq_next_queue_exchange_routing_key=os.getenv("RABBITMQ_NEXT_QUEUE_EXCHANGE_ROUTING_KEY", "video-cropper.qx"),
             job_message_limit=int(os.getenv("JOB_MESSAGE_LIMIT", "100")),
-            dlq_enabled=os.getenv("DLQ_ENABLED", "true").lower() == "true",
-            dlq_queue_name=os.getenv("DLQ_QUEUE_NAME", f"{queue_name_fb}.dlq"),
             # Default to 0 (no app-level retries) to avoid hot-loop
             max_retries=int(os.getenv("MAX_RETRIES", "0")),
             retry_backoff_base=int(os.getenv("RETRY_BACKOFF_BASE", "60")),
