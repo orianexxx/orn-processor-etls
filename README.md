@@ -73,7 +73,7 @@ orn-processor-etls/
   │  ├─ 03_frames-to-embeddings/
   │  └─ utils/py/
   ├─ qdrant/
-  ├─ rabbit-mq/
+  ├─ rabbitmq/
   ├─ k8s/
   └─ docs/
 ```
@@ -89,8 +89,13 @@ orn-processor-etls/
 1. Start infra locally
 
 ```bash
-cd rabbit-mq && docker compose up -d
+cd rabbitmq && ./start.sh          # Start RabbitMQ (Docker mode)
 cd ../qdrant && docker compose up -d
+```
+
+Alternative: Start with Kubernetes
+```bash
+cd rabbitmq && ./start.sh k8s      # Start RabbitMQ (Kubernetes mode)
 ```
 
 2. Run an ETL locally (example: cropper E2E test)
@@ -112,7 +117,7 @@ bash run-local.sh
 
 ### Configuration
 
-- RabbitMQ (all ETLs): `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_VHOST`, `RABBITMQ_USERNAME`, `RABBITMQ_PASSWORD`, `RABBITMQ_QUEUE`
+- RabbitMQ (all ETLs): `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_VHOST`, `RABBITMQ_USERNAME`, `RABBITMQ_PASSWORD`, `RABBITMQ_QUEUE_NAME`
 - S3/AWS (as used by each ETL): `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `S3_INPUT_BUCKET`, `S3_OUTPUT_BUCKET`, or per-service variables
 - Qdrant (embeddings): prefer `QDRANT_URL`; or derive from `QDRANT_HOST` + `QDRANT_HTTP_PORT` (alias: `QDRANT_PORT`) + `QDRANT_SCHEME`. Collections: `QDRANT_FRAMES_COLLECTION` (alias: `QDRANT_COLLECTION`), `QDRANT_VIDEO_COLLECTION`. API key via `QDRANT_API_KEY`. Embedding size via `EMBEDDING_DIMENSION`.
 - Service runtime: `LOG_LEVEL`, `HEALTH_CHECK_PORT`, optional `MESSAGE_LIMIT`
@@ -146,7 +151,7 @@ Repositories are auto-created in ECR if missing. When using non-`latest` tags, s
 - Health endpoints: `/health` and `/ready` on each service; embeddings may expose `/metrics`
 - Common issues and tips:
   - ECR auth: verify `aws sts get-caller-identity` for the selected profile
-  - RabbitMQ connectivity: ensure ports free; check `docker compose ps` in `rabbit-mq/`
+  - RabbitMQ connectivity: ensure ports free; check `docker compose ps` in `rabbitmq/`
   - Local Qdrant: `docker compose ps` in `qdrant/`, health at `http://localhost:6333/healthz`
   - Increase push timeout for slow networks, e.g. `PUSH_TIMEOUT=3000`
 
@@ -154,10 +159,10 @@ Repositories are auto-created in ECR if missing. When using non-`latest` tags, s
 
 - Queues:
 
-  - `video-cropper` → ETL 01
-  - `video-to-frames` → ETL 02
-  - `frames-to-embeddings` → ETL 03
-  - `DLQ` for dead-letter routing
+  - `video-cropper.q` → ETL 01
+  - `video-to-frames.q` → ETL 02
+  - `frames-to-embeddings.q` → ETL 03
+  - `*.dlq` for dead-letter routing (auto-configured)
 
 - Message shape (minimal):
 
@@ -184,7 +189,7 @@ See `docs/QUEUES.md` for details and per-ETL contracts.
 - 01 Video Cropper: `etls/01_video-cropper/README.md`
 - 02 Video to Frames: `etls/02_video-to-frames/README.md`
 - 03 Frames to Embeddings: `etls/03_frames-to-embeddings/README.md`
-- RabbitMQ: `rabbit-mq/README.md`
+- RabbitMQ: `rabbitmq/README.md`
 - Qdrant: `qdrant/README.md`
 - Kubernetes: `k8s/README.md`
 

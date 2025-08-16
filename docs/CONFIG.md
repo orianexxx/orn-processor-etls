@@ -8,10 +8,11 @@ Consolidated environment variables used across ETLs and supporting services. See
   - `RABBITMQ_HOST` (default: `localhost`)
   - `RABBITMQ_PORT` (default: `5672`)
   - `RABBITMQ_VHOST` (default: `/`)
-  - `RABBITMQ_USERNAME` (default: `guest`)
-  - `RABBITMQ_PASSWORD` (default: `guest`)
-  - `RABBITMQ_QUEUE` (per‑ETL default varies)
-  - `RABBITMQ_NEXT_QUEUE` (ETL 01 → 02, ETL 02 → 03)
+  - `RABBITMQ_USERNAME` (default: `etl_e2e_user`)
+  - `RABBITMQ_PASSWORD` (default: `etl_e2e_pass_123`)
+  - `RABBITMQ_QUEUE_NAME` (per‑ETL default varies)
+  - `RABBITMQ_NEXT_QUEUE_EXCHANGE_NAME` (ETL 01 → 02, ETL 02 → 03)
+  - `RABBITMQ_DLQ_EXCHANGE_NAME` (dead letter exchange name)
 - DLQ & retries
   - `DLQ_ENABLED` (default: `true` or service‑specific)
   - `DLQ_QUEUE_NAME` (default: `<queue>.dlq`)
@@ -37,8 +38,9 @@ Consolidated environment variables used across ETLs and supporting services. See
   - `ORN_CROP_PROBES`, `ORN_CROP_CLIP_SECS`, `ORN_CROP_SAFE_MARGIN`
   - `ORN_CROP_DETECT_ARGS`, `ORN_CROP_ENCODER`, `ORN_CROP_PRESET`, `ORN_CROP_TUNE`, `ORN_CROP_CQ`
 - RabbitMQ
-  - `RABBITMQ_QUEUE` (default: `video-cropper`)
-  - `RABBITMQ_NEXT_QUEUE` (default: `video-to-frames`)
+  - `RABBITMQ_QUEUE_NAME` (default: `video-cropper.q`)
+  - `RABBITMQ_NEXT_QUEUE_EXCHANGE_NAME` (default: `video-to-frames.qx`)
+  - `RABBITMQ_DLQ_EXCHANGE_NAME` (default: `video-cropper.dlx`)
 
 ## ETL 02 – Video to Frames (`etls/02_video-to-frames`)
 
@@ -49,8 +51,9 @@ Consolidated environment variables used across ETLs and supporting services. See
   - `MIN_FRAMES`, `SCENE_THRESH`, `TOLERANCE`, `SOLID_MIN_DIM`, `SOLID_STD_THRESH`
   - `ENABLE_DEDUP` (boolean), `EXTRACT_ALL_FRAMES` (boolean), `FRAME_STRIDE`
 - RabbitMQ
-  - `RABBITMQ_QUEUE` (default: `video-to-frames`)
-  - `RABBITMQ_NEXT_QUEUE` (default: `frames-to-embeddings`)
+  - `RABBITMQ_QUEUE_NAME` (default: `video-to-frames.q`)
+  - `RABBITMQ_NEXT_QUEUE_EXCHANGE_NAME` (default: `frames-to-embeddings.qx`)
+  - `RABBITMQ_DLQ_EXCHANGE_NAME` (default: `video-to-frames.dlx`)
 
 ## ETL 03 – Frames to Embeddings (`etls/03_frames-to-embeddings`)
 
@@ -70,7 +73,8 @@ Consolidated environment variables used across ETLs and supporting services. See
   - `MODEL_BATCH_SIZE` (default: `32`)
   - `EMBEDDING_DIMENSION` (default: `512`)
 - RabbitMQ
-  - `RABBITMQ_QUEUE` (default: `frames-to-embeddings`)
+  - `RABBITMQ_QUEUE_NAME` (default: `frames-to-embeddings.q`)
+  - `RABBITMQ_DLQ_EXCHANGE_NAME` (default: `frames-to-embeddings.dlx`)
 
 ## Message schema (minimal)
 

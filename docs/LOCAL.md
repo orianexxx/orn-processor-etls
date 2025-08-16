@@ -21,8 +21,8 @@ What the script does:
 
 Endpoints (defaults):
 
-- RabbitMQ AMQP: `amqp://localhost:5672`
-- RabbitMQ UI: `http://localhost:15672`
+- RabbitMQ AMQP: `amqp://etl_e2e_user:etl_e2e_pass_123@localhost:5672`
+- RabbitMQ UI: `http://localhost:15672` (etl_e2e_user/etl_e2e_pass_123)
 - Qdrant HTTP: `http://localhost:6333`
 - Qdrant gRPC: `localhost:6334`
 - ETL 01: `http://localhost:18080/health` | `/ready` | `/metrics`
