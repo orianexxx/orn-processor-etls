@@ -1,0 +1,135 @@
+{
+  "user": {
+    "username": "etl_e2e_user",
+    "password": "etl_e2e_pass_123",
+    "tags": "administrator",
+    "permissions": {
+      "vhost": "/",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    }
+  },
+  "exchanges": [
+    {
+      "name": "video-to-frames.qx",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false
+    },
+    {
+      "name": "frames-to-embeddings.qx", 
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false
+    },
+    {
+      "name": "video-cropper.dlx",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false
+    },
+    {
+      "name": "video-to-frames.dlx",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false
+    },
+    {
+      "name": "frames-to-embeddings.dlx",
+      "type": "direct", 
+      "durable": true,
+      "auto_delete": false,
+      "internal": false
+    }
+  ],
+  "queues": [
+    {
+      "name": "video-cropper.q",
+      "durable": true,
+      "auto_delete": false,
+      "exclusive": false,
+      "arguments": {
+        "x-dead-letter-exchange": "video-cropper.dlx",
+        "x-dead-letter-routing-key": "video-cropper"
+      }
+    },
+    {
+      "name": "video-to-frames.q",
+      "durable": true,
+      "auto_delete": false,
+      "exclusive": false,
+      "arguments": {
+        "x-dead-letter-exchange": "video-to-frames.dlx",
+        "x-dead-letter-routing-key": "video-to-frames"
+      }
+    },
+    {
+      "name": "frames-to-embeddings.q",
+      "durable": true,
+      "auto_delete": false,
+      "exclusive": false,
+      "arguments": {
+        "x-dead-letter-exchange": "frames-to-embeddings.dlx",
+        "x-dead-letter-routing-key": "frames-to-embeddings"
+      }
+    },
+    {
+      "name": "video-cropper.dlq",
+      "durable": true,
+      "auto_delete": false,
+      "exclusive": false,
+      "arguments": {}
+    },
+    {
+      "name": "video-to-frames.dlq",
+      "durable": true,
+      "auto_delete": false,
+      "exclusive": false,
+      "arguments": {}
+    },
+    {
+      "name": "frames-to-embeddings.dlq",
+      "durable": true,
+      "auto_delete": false,
+      "exclusive": false,
+      "arguments": {}
+    }
+  ],
+  "bindings": [
+    {
+      "source": "video-to-frames.qx",
+      "destination": "video-to-frames.q",
+      "destination_type": "queue",
+      "routing_key": "video-to-frames"
+    },
+    {
+      "source": "frames-to-embeddings.qx",
+      "destination": "frames-to-embeddings.q", 
+      "destination_type": "queue",
+      "routing_key": "frames-to-embeddings"
+    },
+    {
+      "source": "video-cropper.dlx",
+      "destination": "video-cropper.dlq",
+      "destination_type": "queue",
+      "routing_key": "video-cropper"
+    },
+    {
+      "source": "video-to-frames.dlx",
+      "destination": "video-to-frames.dlq",
+      "destination_type": "queue", 
+      "routing_key": "video-to-frames"
+    },
+    {
+      "source": "frames-to-embeddings.dlx",
+      "destination": "frames-to-embeddings.dlq",
+      "destination_type": "queue",
+      "routing_key": "frames-to-embeddings"
+    }
+  ]
+}

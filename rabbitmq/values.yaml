@@ -1,0 +1,73 @@
+rabbitmq:
+  auth:
+    username: etl_e2e_user
+    password: etl_e2e_pass_123
+    erlangCookie: SECRET_COOKIE
+
+  replicaCount: 1
+
+  fullnameOverride: "rabbitmq"
+
+  service:
+    type: ClusterIP
+    port: 5672
+    nodePorts:
+      amqp: ""
+      manager: ""
+
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 200m
+      memory: 256Mi
+
+  livenessProbe:
+    enabled: true
+    initialDelaySeconds: 120
+    timeoutSeconds: 20
+    periodSeconds: 30
+    failureThreshold: 6
+
+  readinessProbe:
+    enabled: true
+    initialDelaySeconds: 10
+    timeoutSeconds: 20
+    periodSeconds: 30
+    failureThreshold: 6
+
+  persistence:
+    enabled: true
+    storageClass: "gp2"
+    accessModes:
+      - ReadWriteOnce
+    size: 1Gi
+
+  volumePermissions:
+    enabled: true
+
+  plugins: "rabbitmq_management rabbitmq_peer_discovery_k8s"
+
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+
+  serviceAccount:
+    create: true
+    name: ""
+
+  rbac:
+    create: true
+
+  metrics:
+    enabled: true
+    plugins: "rabbitmq_prometheus"
+    serviceMonitor:
+      enabled: false
+
+  networkPolicy:
+    enabled: false
+
+  ingress:
+    enabled: true

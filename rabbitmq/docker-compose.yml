@@ -1,13 +1,13 @@
-version: "3.9"
-
 services:
   rabbitmq:
     image: rabbitmq:3-management
     container_name: orn-rabbitmq
     restart: unless-stopped
+    networks:
+      - orn-shared-net
     environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-guest}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-guest}
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-etl_e2e_user}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-etl_e2e_pass_123}
       # Uncomment below if you want to auto-load predefined queues/exchanges
       # RABBITMQ_MANAGEMENT_LOAD_DEFINITIONS: /etc/rabbitmq/definitions.json
     ports:
@@ -26,5 +26,5 @@ services:
       org.opencontainers.image.description: "Shared RabbitMQ instance for all ETLs"
 
 networks:
-  default:
-    name: orn-shared-net
+  orn-shared-net:
+    external: true

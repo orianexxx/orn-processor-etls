@@ -13,8 +13,8 @@ Message-driven ETL pipeline to process videos into image embeddings, backed by R
 
 ### Services overview
 
-- **RabbitMQ**: Shared queueing for all ETLs. Local dev via Docker Compose; management UI at `http://localhost:15672`.
-  - Docs: `rabbit-mq/README.md`
+- **RabbitMQ**: Shared queueing for all ETLs. One-command setup for Docker or Kubernetes; management UI at `http://localhost:15672`.
+  - Docs: `rabbitmq/README.md`
 - **Qdrant**: Vector database for embeddings. Local dev via Docker Compose; HTTP API at `http://localhost:6333`.
   - Docs: `qdrant/README.md`
 - **ETLs**: Each is a self-contained Python service with its own config, Dockerfile, and tests.
@@ -27,7 +27,7 @@ Message-driven ETL pipeline to process videos into image embeddings, backed by R
   - Crops black borders and cleans frames using FFmpeg. Consumes messages from RabbitMQ, reads from S3, writes cropped video to S3.
   - Key files: `main.py`, `src/border_crop.py`, `config/config.py`
   - Docs: `etls/01_video-cropper/README.md`
-  - Queue: `video-cropper`
+  - Queue: `video-cropper.q`
   - S3: input `oriane-contents/<platform>/<code>/video.mp4`, output `oriane-crops/<platform>/<code>/video.mp4`
 
 - **02 – Video to Frames** (`etls/02_video-to-frames/`)
@@ -35,14 +35,14 @@ Message-driven ETL pipeline to process videos into image embeddings, backed by R
   - Extracts representative frames from cropped videos (scene detection + heuristics), optional deduplication. S3 in/out, RabbitMQ-driven.
   - Key files: `main.py`, `src/scene_frame.py`, `src/deduplication.py`, `config/config.py`
   - Docs: `etls/02_video-to-frames/README.md`
-  - Queue: `video-to-frames`
+  - Queue: `video-to-frames.q`
   - S3: input `oriane-crops/<platform>/<code>/video.mp4`, output `oriane-frames/<platform>/<code>/<seq>_<second.float2>.png`
 
 - **03 – Frames to Embeddings** (`etls/03_frames-to-embeddings/`)
   - Computes CLIP embeddings for frames on CPU and upserts into Qdrant. Creates collection if missing.
   - Key files: `src/embedding_processor.py`, `src/embedding_job.py`, `config/config.py`
   - Docs: `etls/03_frames-to-embeddings/README.md`
-  - Queue: `frames-to-embeddings`
+  - Queue: `frames-to-embeddings.q`
   - S3: input `oriane-frames/<platform>/<code>/*.png`
   - Qdrant: upserts into collection defined by `QDRANT_COLLECTION`
 

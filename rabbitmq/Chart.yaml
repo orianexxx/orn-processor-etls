@@ -1,0 +1,11 @@
+apiVersion: v2
+name: orn-rabbitmq
+description: RabbitMQ Helm chart for ORN processor ETLs
+type: application
+version: 0.1.0
+appVersion: "3.12"
+
+dependencies:
+  - name: rabbitmq
+    version: 16.0.12
+    repository: https://charts.bitnami.com/bitnami
