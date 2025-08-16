@@ -5,7 +5,7 @@ FROM python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 # Ensure Python can import shared utils when present
-ENV PYTHONPATH=/app:/app/utils/py
+ENV PYTHONPATH=/app:/app/utils
 
 # Set the working directory in the container
 WORKDIR /app
@@ -31,8 +31,8 @@ RUN pip install --no-cache-dir poetry \
 COPY ${SERVICE_DIR}/ ./
 
 # If building from repo root as context, copy shared utils into place
-RUN if [ -d "/app/video-etls/utils/py" ] && [ ! -d "/app/utils/py" ]; then \
-      mkdir -p /app/utils && cp -r /app/video-etls/utils/py /app/utils/py; \
+RUN if [ -d "/app/video-etls/utils" ] && [ ! -d "/app/utils" ]; then \
+      mkdir -p /app && cp -r /app/video-etls/utils /app/utils; \
     fi
 
 # Expose the port the app runs on
