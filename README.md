@@ -53,8 +53,8 @@ Message-driven ETL pipeline to process videos into image embeddings, backed by R
 
 ### Shared utilities
 
-- Reusable clients, handlers, and service scaffolding under `etls/utils/py/`.
-  - Docs: `etls/utils/py/README.md`
+- Reusable clients, handlers, and service scaffolding under `etls/utils/`.
+  - Docs: `etls/utils/README.md` (if present)
 
 ### Documentation
 
@@ -71,7 +71,7 @@ orn-processor-etls/
   │  ├─ 01_video-cropper/
   │  ├─ 02_video-to-frames/
   │  ├─ 03_frames-to-embeddings/
-  │  └─ utils/py/
+  │  └─ utils/
   ├─ qdrant/
   ├─ rabbitmq/
   ├─ k8s/
@@ -94,6 +94,7 @@ cd ../qdrant && docker compose up -d
 ```
 
 Alternative: Start with Kubernetes
+
 ```bash
 cd rabbitmq && ./start.sh k8s      # Start RabbitMQ (Kubernetes mode)
 ```
