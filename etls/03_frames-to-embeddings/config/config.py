@@ -57,6 +57,10 @@ class ServiceConfig:
     model_device: str = "cpu"  # cpu, cuda, mps, or auto
     model_batch_size: int = 32
 
+    # Huggingface
+    hf_home: str = "/models"
+    hf_hub_offline: bool = False
+
     # Health/Logging
     health_check_port: int = 8081
     log_level: str = "INFO"
@@ -186,6 +190,8 @@ class ServiceConfig:
             model_name=os.getenv("MODEL_NAME", "jinaai/jina-clip-v2"),
             model_device=os.getenv("MODEL_DEVICE", "cpu"),
             model_batch_size=int(os.getenv("MODEL_BATCH_SIZE", "32")),
+            hf_home=os.getenv("HF_HOME", "/models"),
+            hf_hub_offline=os.getenv("HF_HUB_OFFLINE", "0").strip() == "1",
             health_check_port=int(os.getenv("HEALTH_CHECK_PORT", "8080")),
             log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
         )

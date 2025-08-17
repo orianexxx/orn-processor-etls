@@ -89,6 +89,7 @@ def compute_embeddings(
     model_device: str,
     model_batch_size: int,
     embedding_dim: int,
+    hf_hub_offline: bool = False,
 ) -> List[Tuple[Path, List[float]]]:
     # Minimal duck-typed config expected by EmbeddingProcessor
     cfg = EmbeddingConfig(
@@ -97,7 +98,7 @@ def compute_embeddings(
         model_batch_size=model_batch_size,
         embedding_dim=embedding_dim,
     )
-    processor = EmbeddingProcessor(cfg)
+    processor = EmbeddingProcessor(cfg, hf_hub_offline)
     vectors = processor.encode_frames(frame_paths)
     # Pair paths with vectors, preserving index alignment and skipping failed decodes
     paired: List[Tuple[Path, List[float]]] = []
@@ -125,7 +126,7 @@ def prepare_qdrant_points(
         frame_second: Optional[float] = None
         # Common patterns: frame_000123, second_12.34_frame_001, or just numbers
         import re
-        
+
         # Try to extract frame number
         m = re.search(r"frame[_-]?(\d+)", name)
         if m:
@@ -135,7 +136,7 @@ def prepare_qdrant_points(
                 frame_number = None
         elif name.isdigit():
             frame_number = int(name)
-        
+
         # Try to extract timestamp
         m2 = re.search(r"(\d+\.\d+)", name)  # Any float number in filename
         if m2:
@@ -149,7 +150,7 @@ def prepare_qdrant_points(
         fn = frame_number if frame_number is not None else idx
         fs = f"{frame_second:.2f}" if frame_second is not None else "na"
         point_id = str(uuid5(NAMESPACE_DNS, f"{platform}/{code}/{fn}/{fs}"))
-        
+
         payload = {
             "id": point_id,
             "video_id": video_id,  # Reference to parent video
@@ -162,6 +163,6 @@ def prepare_qdrant_points(
         }
         if job_id:
             payload["job_id"] = job_id
-        
+
         points.append({"id": point_id, "vector": vector, "payload": payload})
     return points

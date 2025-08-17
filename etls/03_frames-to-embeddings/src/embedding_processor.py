@@ -18,11 +18,12 @@ class EmbeddingConfig:
 
 
 class EmbeddingProcessor:
-    def __init__(self, cfg: EmbeddingConfig):
+    def __init__(self, cfg: EmbeddingConfig, hf_hub_offline: bool = False):
         self.cfg = cfg
         self.device = self._select_device(cfg.model_device)
         self.model = None
         self.processor = None
+        self.hf_hub_offline = hf_hub_offline
         self._needs_truncation = False
         self._load_model()
 
@@ -50,15 +51,28 @@ class EmbeddingProcessor:
             self.model = AutoModel.from_pretrained(
                 self.cfg.model_name,
                 trust_remote_code=True,
+                local_files_only=self.hf_hub_offline,
                 torch_dtype=torch.float16 if self.device.type == "cuda" else torch.float32,
             ).to(self.device)
-            self.processor = AutoProcessor.from_pretrained(self.cfg.model_name, trust_remote_code=True)
+            self.processor = AutoProcessor.from_pretrained(
+                self.cfg.model_name,
+                trust_remote_code=True,
+                local_files_only=self.hf_hub_offline,
+            )
         else:
             # Prefer stable CLIP defaults that don't require timm/torchvision
             from transformers import CLIPModel, CLIPProcessor
             model_name = self.cfg.model_name or "openai/clip-vit-base-patch32"
-            self.model = CLIPModel.from_pretrained(model_name).to(self.device)
-            self.processor = CLIPProcessor.from_pretrained(model_name)
+            self.model = CLIPModel.from_pretrained(
+                model_name,
+                trust_remote_code=True,
+                local_files_only=self.hf_hub_offline,
+            ).to(self.device)
+            self.processor = CLIPProcessor.from_pretrained(
+                model_name,
+                trust_remote_code=True,
+                local_files_only=self.hf_hub_offline,
+            )
         self.model.eval()
         self._validate_dimension()
 

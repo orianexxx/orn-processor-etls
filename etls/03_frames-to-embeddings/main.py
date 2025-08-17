@@ -160,6 +160,7 @@ def handle_message(cfg: ServiceConfig, storage: JsonStorage, message: Any) -> No
         model_device=cfg.model_device,
         model_batch_size=cfg.model_batch_size,
         embedding_dim=cfg.embedding_dimension,
+        hf_hub_offline=cfg.hf_hub_offline
     )
 
     if not embeddings:
