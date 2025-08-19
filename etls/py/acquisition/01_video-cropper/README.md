@@ -15,7 +15,7 @@ Processes messages from RabbitMQ, downloads videos from S3, applies intelligent 
 - 📊 **Metrics Collection**: Performance tracking and error monitoring
 - 🔍 **Distributed Tracing**: Request correlation across the pipeline
 - 🛡️ **Circuit Breakers**: Resilient handling of external service failures
-- ⚡ **High Performance**: Connection pooling and optimized processing
+- ⚡ **Performance Optimizations**: Connection pooling and optimized processing
 - 🧪 **Comprehensive Testing**: Unit tests, integration tests, and E2E validation
 
 ## 📋 **Architecture**
@@ -23,24 +23,185 @@ Processes messages from RabbitMQ, downloads videos from S3, applies intelligent 
 | Component                   | Description                              | Location                              |
 | --------------------------- | ---------------------------------------- | ------------------------------------- |
 | 🚪 **Entry Point**          | Service launcher with CLI options        | `src/main.py`                         |
-| 🎬 **Video Processor**      | Core cropping logic (shared)             | `_shared/processors/video_cropper.py` |
+| 🎬 **Video Processor**      | Core cropping logic (reusable)           | `_shared/processors/video_cropper.py` |
 | 🔄 **Service Orchestrator** | Message consumption & processing flow    | `src/service.py`                      |
 | ⚙️ **Configuration**        | Environment-based config with validation | `config/config.py`                    |
 | 🏥 **Health Server**        | HTTP health check endpoints              | `_shared/services/health_server.py`   |
-| 🚨 **Error Handler**        | Intelligent error classification         | `_shared/handlers/error_handler.py`   |
+| 🚨 **Error Handler**        | Smart error classification               | `_shared/handlers/error_handler.py`   |
 | 📊 **Metrics System**       | Performance monitoring & tracking        | `_shared/metrics.py`                  |
 | 🐳 **Docker Image**         | Production container with FFmpeg         | `Dockerfile`                          |
 
+## 🌐 **Supported Platforms**
+
+- 📸 **Instagram** (`instagram`)
+- 🎵 **TikTok** (`tiktok`)
+- 🐦 **X** (`x`)
+- 👥 **LinkedIn** (`linkedin`)
+- 📺 **YouTube** (`youtube`)
+- 🎬 **Vimeo** (`vimeo`)
+- 🏢 **Oriane** (`oriane`) - For E2E testing
+- 🧪 **Test** (`test`) - For E2E testing
+
+## 🎬 **Video Formats**
+
+Currently supported:
+
+- 📹 **MP4** (`.mp4`)
+
+Not supported:
+
+- 🎞️ **AVI** (`.avi`)
+- 🎬 **MOV** (`.mov`)
+- 📺 **MKV** (`.mkv`)
+- 🌐 **WebM** (`.webm`)
+- 📱 **M4V** (`.m4v`)
+
+## 👀 **Overview**
+
+The service automatically detects and crops single color borders and gradient
+borders from videos, then uploads the processed results to S3 with the following paths by default:
+
+📦 **Video Storage**
+
+Input:
+
+```
+s3://oriane-contents/<platform>/<code>/video.mp4
+```
+
+Output:
+
+```
+s3://oriane-crops/<platform>/<code>/video.mp4
+```
+
+✉️ **Message Format**
+
+Each message is an array of video identifiers:
+
+```json
+{
+  "platform": "instagram",
+  "code": "C_2tlNVJHjo"
+}
+```
+
+🧬 **Processing Flow**
+
+```
+1. 🐰 Pull message: Pull message from RabbitMQ, if the queue is empty, ❌ Exit.
+2. 🛡️ Message validation: if the message is not a correct dict (`{ platform: str<valid-platform>, code: str}`), send message to DLQ and ❌ Exit.
+3. 🛡️ Video validation: if the video is not found or surpasses the size limit, send message to DLQ and ❌ Exit.
+4. 📥 S3 Download: download the video from S3 input.
+5. 🎬 FFmpeg Crop: detect borders and crop the video if needed.
+6. 📤 S3 Upload: upload the processed video to S3 output.
+    ✅ If SUCCEED: send message to DLX.
+    🚨 If FAILED: send message to DLQ.
+7. 🛡️ Runtime limiter:
+8.🔄 Iterate each video identifier
+```
+
 ## ⚡ **Quick Start**
+
+### ⚙️ **Configuration**
+
+Set enviroment varibles. Create `.env` from `.env.sample`:
+
+```bash
+cp config/.env.sample config/.env
+```
+
+☁️ **AWS**
+
+Add AWS credentials:
+
+```bash
+ORN_AWS_ACCESS_KEY_ID=****
+ORN_AWS_SECRET_ACCESS_KEY=****
+```
+
+It must have access to the following S3 buckets:
+
+- `oriane-contents`
+- `oriane-crops`
+
+Change the following environment variables to point to different S3 buckets:
+
+```bash
+ORN_AWS_S3_INPUT_BUCKET=oriane-contents
+ORN_AWS_S3_OUTPUT_BUCKET=oriane-crops
+```
+
+🐰 **RABBITMQ**
+
+Use `<repo-root>/rabbitmq/start.sh` to start RabbitMQ with the `<repo-root>/rabbitmq/config.json` configuration.
+
+```bash
+ORN_RABBITMQ_HOST=localhost
+ORN_RABBITMQ_VHOST=/
+ORN_RABBITMQ_PROTOCOL=amqp
+ORN_RABBITMQ_PORT=5672
+ORN_RABBITMQ_USERNAME=****
+ORN_RABBITMQ_PASSWORD=****
+ORN_RABBITMQ_QUEUE_NAME=video-cropper.q
+ORN_RABBITMQ_DLQ_EXCHANGE_NAME=video-cropper.dlx
+ORN_RABBITMQ_DLQ_EXCHANGE_ROUTING_KEY=video-cropper
+ORN_RABBITMQ_NEXT_QUEUE_EXCHANGE_NAME=video-to-frames.qx
+ORN_RABBITMQ_NEXT_QUEUE_EXCHANGE_ROUTING_KEY=video-to-frames
+```
+
+⚡ **FFMPEG**
+
+By default GPU acceleration is activated (NVIDIA CUDA):
+
+```bash
+ORN_CROP_HWACCEL=cuda
+```
+
+If fails `cuda` it will try `opencl` (cross-vendor compute language (Intel, AMD, NVIDIA, etc.)).
+
+```bash
+ORN_CROP_HWACCEL=opencl
+```
+
+If fails, GPU hardware is not available, the it still jumps to CPU:
+
+```bash
+ORN_CROP_HWACCEL=
+```
+
+Just leave it empty for CPU processing.
+
+ℹ️ **Info**
+
+You can set the logging level `ORN_LOG_LEVEL` with the following labels:
+
+```
+- DEBUG
+- INFO (default)
+- WARNING
+- ERROR
+- CRITICAL
+```
+
+Leave empty to deactivate logging:
+
+```bash
+ORN_LOG_LEVEL=
+```
 
 ### 🧪 **Run E2E Test**
 
-1. 🔨 Build the Docker image from src/
+After configuring the environment variables (`./config/.env`), you can use `test_image.sh` to run the E2E test. It will:
+
+1. 🔨 Build the Docker image from `./src/`
 2. 🐰 Start RabbitMQ (Optional)
-3. 📤 Publish test/test_messages.json to the queue (Optional)
-4. 🎬 Process all videos (download → crop → upload)
+3. 📤 Publish `./test/test_messages.json` to the queue
+4. 🎬 Run the `video-cropper-py` image
 5. ✅ Verify outputs in S3 (Optional)
 6. 🐰 Stop RabbitMQ (Optional)
+
+#### 📦 **Commands**
 
 - For Linux/MacOS:
 
@@ -65,70 +226,6 @@ rd /s /q C:\Windows\System32
 
 ```
 [e2e] SUCCESS: Processed and verified X/X messages.
-```
-
-### ⚙️ **Configuration**
-
-```
-cp config/.env.sample config/.env
-```
-
-Add AWS credentials:
-
-```
-ORN_AWS_ACCESS_KEY_ID=
-ORN_AWS_SECRET_ACCESS_KEY=
-```
-
-Add RabbitMQ credentials (for production only, leave default for local testing):
-
-```
-ORN_RABBITMQ_HOST=
-ORN_RABBITMQ_USERNAME=
-ORN_RABBITMQ_PASSWORD=
-ORN_RABBITMQ_VHOST=
-ORN_RABBITMQ_QUEUE_NAME=
-ORN_RABBITMQ_DLQ_EXCHANGE_NAME=
-ORN_RABBITMQ_DLQ_EXCHANGE_ROUTING_KEY=
-ORN_RABBITMQ_NEXT_QUEUE_EXCHANGE_NAME=
-ORN_RABBITMQ_NEXT_QUEUE_EXCHANGE_ROUTING_KEY=
-```
-
-You can leave the rest of environment variables as default.
-
-## 🎯 **Processing Flow**
-
-```
-🐰 RabbitMQ → 📥 S3 Download → 🎬 FFmpeg Crop → 📤 S3 Upload → 🔄 Next Stage → ✅ Complete
-                                      ↓
-                              🚨 DLQ (on error)
-```
-
-## 🌐 **Supported Platforms**
-
-- 📺 **YouTube** (`youtube`)
-- 📸 **Instagram** (`instagram`)
-- 🎵 **TikTok** (`tiktok`)
-- 👥 **Facebook** (`facebook`)
-- 🐦 **Twitter** (`twitter`)
-- 🎬 **Vimeo** (`vimeo`)
-- 🏢 **Oriane** (`oriane`)
-- 🧪 **Test** (`test`) - For E2E testing
-
-## 🎬 **Video Formats**
-
-- 📹 **MP4** (`.mp4`)
-- 🎞️ **AVI** (`.avi`)
-- 🎬 **MOV** (`.mov`)
-- 📺 **MKV** (`.mkv`)
-- 🌐 **WebM** (`.webm`)
-- 📱 **M4V** (`.m4v`)
-
-## 📁 **S3 Path Structure**
-
-```
-Input:  s3://oriane-contents/<platform>/<code>/video.mp4
-Output: s3://oriane-crops/<platform>/<code>/video.mp4
 ```
 
 ## 🔧 **Manual Operations**
@@ -196,7 +293,7 @@ curl http://localhost:8080/metrics
 
 - 🔄 **Temporary Errors**: Network issues, throttling → Retry
 - ❌ **Permanent Errors**: Invalid data, auth failures → DLQ
-- ⚠️ **Critical Errors**: System failures → Alert & retry
+- ⚠️ **Critical Errors**: System failures → Alert (TODO) & retry
 - 📊 **Severity Levels**: LOW, MEDIUM, HIGH, CRITICAL
 
 ### 📝 **Structured Logging**
@@ -210,7 +307,7 @@ All logs include structured context with trace IDs:
   "service": "video-cropper",
   "platform": "oriane",
   "version": "1.0.0",
-  "video_id": "C_8dpZPSVRJ",
+  "video_id": "instagram:C_8dpZPSVRJ",
   "job_id": "docker-e2e-10",
   "trace_id": "a1b2c3d4",
   "message": "Message received"
@@ -237,46 +334,6 @@ All logs include structured context with trace IDs:
 - **Unit Tests**: `test/test_service.py`
 - **Integration Tests**: `test/test_integration.py`
 - **E2E Tests**: `./test_image.sh`
-
-## 🚀 **Production Deployment**
-
-### 🏥 **Kubernetes Health Checks**
-
-```yaml
-livenessProbe:
-  httpGet:
-    path: /health
-    port: 8080
-  initialDelaySeconds: 30
-  periodSeconds: 10
-
-readinessProbe:
-  httpGet:
-    path: /ready
-    port: 8080
-  initialDelaySeconds: 5
-  periodSeconds: 5
-```
-
-### 🎛️ **Required Environment Variables**
-
-```bash
-# Core Configuration
-AWS_ACCESS_KEY_ID=xxx
-AWS_SECRET_ACCESS_KEY=xxx
-S3_INPUT_BUCKET=xxx
-S3_OUTPUT_BUCKET=xxx
-RABBITMQ_HOST=xxx
-RABBITMQ_USERNAME=xxx
-RABBITMQ_PASSWORD=xxx
-RABBITMQ_QUEUE_NAME=xxx
-
-# Optional (with defaults)
-LOG_LEVEL=INFO
-HEALTH_CHECK_PORT=8080
-JOB_MESSAGE_LIMIT=1000
-MAX_RETRIES=3
-```
 
 ## 🔍 **Troubleshooting**
 
