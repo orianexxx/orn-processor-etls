@@ -1,5 +1,10 @@
 # Use the official Python image as a parent image
-FROM python:3.11-slim
+FROM nvidia/cuda:12.2.0-runtime-ubuntu22.04
+
+# Installer Python 3.11 et pip
+RUN apt-get update && apt-get install -y python3.11 python3.11-venv python3-pip \
+    && update-alternatives --install /usr/bin/python3 python3 /usr/bin/python3.11 1 \
+    && rm -rf /var/lib/apt/lists/*
 
 # Set environment variables
 ENV PYTHONDONTWRITEBYTECODE=1

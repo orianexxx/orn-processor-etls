@@ -16,7 +16,7 @@ fi
 # Defaults (overridable via env or flags)
 : "${IMAGE_NAME:=orn-etl-video-to-frames-py}"
 : "${TAG:=latest}"
-: "${PLATFORM:=linux/amd64}"
+: "${PLATFORM:=linux/arm64}"
 NO_CACHE=false
 PROGRESS=plain
 

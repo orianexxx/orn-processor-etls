@@ -54,7 +54,7 @@ class ServiceConfig:
 
     # Model
     model_name: str = "jinaai/jina-clip-v2"
-    model_device: str = "cpu"  # cpu, cuda, mps, or auto
+    model_device: str = "auto"  # cpu, cuda, mps, or auto
     model_batch_size: int = 32
 
     # Huggingface
@@ -188,7 +188,7 @@ class ServiceConfig:
             qdrant_retry_backoff_seconds=float(os.getenv("QDRANT_RETRY_BACKOFF_SECONDS", os.getenv("RETRY_BACKOFF_BASE", "0.5"))),
             qdrant_wait_upsert=(os.getenv("QDRANT_WAIT_UPSERT", "").strip().lower() in {"1","true","yes","on"} if os.getenv("QDRANT_WAIT_UPSERT") is not None else (not is_remote_https)),
             model_name=os.getenv("MODEL_NAME", "jinaai/jina-clip-v2"),
-            model_device=os.getenv("MODEL_DEVICE", "cpu"),
+            model_device=os.getenv("MODEL_DEVICE", "auto"),
             model_batch_size=int(os.getenv("MODEL_BATCH_SIZE", "32")),
             hf_home=os.getenv("HF_HOME", "/models"),
             hf_hub_offline=os.getenv("HF_HUB_OFFLINE", "0").strip() == "1",
