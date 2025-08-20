@@ -553,8 +553,8 @@ rd /s /q C:\Windows\System32
 ```bash
 docker build \
   -t orn-etl-video-cropper-py:latest \
-  -f etls/py/acquisition/01_video-cropper/Dockerfile \
-  --build-arg SERVICE_DIR=etls/py/acquisition/01_video-cropper \
+  -f etls/python/acquisition/01_video-cropper/Dockerfile \
+  --build-arg SERVICE_DIR=etls/python/acquisition/01_video-cropper \
   .
 ```
 
@@ -562,8 +562,8 @@ docker build \
 
 ```bash
 docker run --rm --network host \
-  -w /app/etls/py/acquisition/01_video-cropper \
-  -e PYTHONPATH="/app/etls/py/acquisition/01_video-cropper:/app:/app/utils" \
+  -w /app/etls/python/acquisition/01_video-cropper \
+  -e PYTHONPATH="/app/etls/python/acquisition/01_video-cropper:/app:/app/utils" \
   orn-etl-video-cropper-py:latest \
   python3 src/main.py --log-level INFO --message-limit 100
 ```

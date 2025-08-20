@@ -14,8 +14,8 @@ from typing import Optional
 _config_dir = Path(__file__).parent  # config/
 _service_dir = _config_dir.parent  # 01_video-cropper/
 _acquisition_dir = _service_dir.parent  # acquisition/
-_py_dir = _acquisition_dir.parent  # etls/py/
-_shared_dir = _py_dir / "_shared"  # etls/py/_shared/
+_py_dir = _acquisition_dir.parent  # etls/python/
+_shared_dir = _py_dir / "_shared"  # etls/python/_shared/
 
 import importlib.util
 

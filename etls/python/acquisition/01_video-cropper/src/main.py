@@ -16,8 +16,8 @@ from pathlib import Path
 _src_dir = Path(__file__).parent  # src/
 _service_dir = _src_dir.parent  # 01_video-cropper/
 _acquisition_root = _service_dir.parent  # acquisition/
-_py_root = _acquisition_root.parent  # etls/py/
-_shared_root = _py_root / "_shared"  # etls/py/_shared/
+_py_root = _acquisition_root.parent  # etls/python/
+_shared_root = _py_root / "_shared"  # etls/python/_shared/
 
 # Import ServiceConfig using importlib to avoid path conflicts
 _config_spec = importlib.util.spec_from_file_location(

@@ -16,8 +16,8 @@ from typing import Any, Dict, Optional
 _src_dir = Path(__file__).parent  # src/
 _service_dir = _src_dir.parent  # 01_video-cropper/
 _acquisition_dir = _service_dir.parent  # acquisition/
-_py_dir = _acquisition_dir.parent  # etls/py/
-_shared_dir = _py_dir / "_shared"  # etls/py/_shared/
+_py_dir = _acquisition_dir.parent  # etls/python/
+_shared_dir = _py_dir / "_shared"  # etls/python/_shared/
 
 import importlib.util
 

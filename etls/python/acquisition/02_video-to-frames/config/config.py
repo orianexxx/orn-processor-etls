@@ -10,7 +10,7 @@ from typing import Optional
 
 __all__ = ["ServiceConfig", "ConfigurationError"]
 
-# Ensure shared package is importable (etls/py/shared)
+# Ensure shared package is importable (etls/python/shared)
 _config_dir = Path(__file__).parent
 _etls_root = _config_dir.parent.parent
 _repo_root = _etls_root.parent
@@ -119,9 +119,15 @@ class ServiceConfig:
         rabbitmq_protocol = _get_enum("RABBITMQ_PROTOCOL", {"amqp", "amqps"}, "amqp")
         rabbitmq_queue_name = _get_required("RABBITMQ_QUEUE_NAME")
         rabbitmq_dlq_exchange_name = _get_required("RABBITMQ_DLQ_EXCHANGE_NAME")
-        rabbitmq_dlq_exchange_routing_key = _get_required("RABBITMQ_DLQ_EXCHANGE_ROUTING_KEY")
-        rabbitmq_next_queue_exchange_name = _get_required("RABBITMQ_NEXT_QUEUE_EXCHANGE_NAME")
-        rabbitmq_next_queue_exchange_routing_key = _get_required("RABBITMQ_NEXT_QUEUE_EXCHANGE_ROUTING_KEY")
+        rabbitmq_dlq_exchange_routing_key = _get_required(
+            "RABBITMQ_DLQ_EXCHANGE_ROUTING_KEY"
+        )
+        rabbitmq_next_queue_exchange_name = _get_required(
+            "RABBITMQ_NEXT_QUEUE_EXCHANGE_NAME"
+        )
+        rabbitmq_next_queue_exchange_routing_key = _get_required(
+            "RABBITMQ_NEXT_QUEUE_EXCHANGE_ROUTING_KEY"
+        )
 
         rabbitmq_enable_dlq = _get_bool("DLQ_ENABLED", True)
         rabbitmq_max_retries = _get_int("MAX_RETRIES", 0)
@@ -130,14 +136,22 @@ class ServiceConfig:
         rabbitmq_retry_ttl_base = retry_backoff_base_secs * 1000
         rabbitmq_retry_ttl_multiplier = _get_float("RETRY_BACKOFF_MULTIPLIER", 2.0)
         rabbitmq_retry_ttl_max = _get_int("RETRY_BACKOFF_MAX", 3600000)
-        rabbitmq_permanent_dlq_name = os.getenv("PERMANENT_DLQ_NAME", f"{rabbitmq_queue_name}.permanent-dlq")
+        rabbitmq_permanent_dlq_name = os.getenv(
+            "PERMANENT_DLQ_NAME", f"{rabbitmq_queue_name}.permanent-dlq"
+        )
 
         # Processing
         min_frames = _get_int("MIN_FRAMES", int(os.getenv("ORIANE_MIN_FRAMES", "5")))
-        scene_thresh = _get_float("SCENE_THRESH", float(os.getenv("ORIANE_SCENE_THRESH", "0.12")))
+        scene_thresh = _get_float(
+            "SCENE_THRESH", float(os.getenv("ORIANE_SCENE_THRESH", "0.12"))
+        )
         tolerance = _get_int("TOLERANCE", int(os.getenv("ORIANE_TOLERANCE", "30")))
-        solid_min_dim = _get_int("SOLID_MIN_DIM", int(os.getenv("ORIANE_SOLID_MIN_DIM", "50")))
-        solid_std_thresh = _get_float("SOLID_STD_THRESH", float(os.getenv("ORIANE_SOLID_STD_THRESH", "3.0")))
+        solid_min_dim = _get_int(
+            "SOLID_MIN_DIM", int(os.getenv("ORIANE_SOLID_MIN_DIM", "50"))
+        )
+        solid_std_thresh = _get_float(
+            "SOLID_STD_THRESH", float(os.getenv("ORIANE_SOLID_STD_THRESH", "3.0"))
+        )
         max_workers = _get_int("MAX_WORKERS", int(os.getenv("ORIANE_MAX_WORKERS", "4")))
         enable_dedup = _get_bool("ENABLE_DEDUP", False)
         extract_all_frames = _get_bool("EXTRACT_ALL_FRAMES", False)
@@ -211,10 +225,14 @@ class ServiceConfig:
 
         # Logging
         if self.log_level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
-            errors.append("LOG_LEVEL must be one of DEBUG, INFO, WARNING, ERROR, CRITICAL")
+            errors.append(
+                "LOG_LEVEL must be one of DEBUG, INFO, WARNING, ERROR, CRITICAL"
+            )
 
         if errors:
-            raise ConfigurationError("Configuration validation failed:\n  - " + "\n  - ".join(errors))
+            raise ConfigurationError(
+                "Configuration validation failed:\n  - " + "\n  - ".join(errors)
+            )
 
     def to_safe_dict(self) -> dict:
         d = self.__dict__.copy()

@@ -358,7 +358,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
-Use `etls/py/shared` as the shared package. Import paths:
+Use `etls/python/shared` as the shared package. Import paths:
 
 - Config helpers: `from shared.config import get_required, ConfigurationError, ...`
 - Messaging: `from shared.messaging import create_mq_client`
