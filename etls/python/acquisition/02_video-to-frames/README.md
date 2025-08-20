@@ -85,3 +85,23 @@ docker run --rm --network host \
 
 - Uses shared `utils/clients` for RabbitMQ and S3
 - Keep config minimal and dependencies light (no GPU requirements)
+
+### Configuration
+
+```bash
+cp config/.env.sample config/.env
+```
+
+Default parameters:
+
+```bash
+ORN_FRAME_MAX_CPU_WORKERS=1
+ORN_FRAME_MAX_GPU_WORKERS=1
+ORN_FRAME_SCENE_THRESH=0.12
+ORN_FRAME_MIN_FRAMES=3
+ORN_FRAME_TOLERANCE=5
+ORN_FRAME_EDGE_THRESH=10
+ORN_FRAME_DHASH_SIZE=8
+ORN_FRAME_SOLID_STD=5.0
+ORN_FRAME_SOLID_MIN_DIM=10
+```

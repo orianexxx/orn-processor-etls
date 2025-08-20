@@ -9,12 +9,22 @@ from __future__ import annotations
 import logging
 import subprocess
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 from shutil import which
 from typing import Optional, Tuple, Protocol
 
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class CropResult:
+    """Result of video cropping operation."""
+
+    output_path: Path
+    was_cropped: bool
+    crop_rect: Optional[Tuple[int, int, int, int]] = None  # (width, height, x, y)
 
 
 class VideoCropperConfigProtocol(Protocol):
@@ -88,7 +98,7 @@ class VideoCropper:
     def is_available(self) -> bool:
         return which("ffmpeg") is not None
 
-    def crop_video(self, src: Path, dst: Optional[Path] = None) -> Path:
+    def crop_video(self, src: Path, dst: Optional[Path] = None) -> CropResult:
         self._validate_video_path(src)
         dst = dst or self._get_dst_path(src)
         # Always process the video to determine if cropping is needed
@@ -101,19 +111,20 @@ class VideoCropper:
                 "[crop] %s no significant borders detected – copying", src.name
             )
             self._copy_file(src, dst)
-            return dst
+            return CropResult(output_path=dst, was_cropped=False)
 
         logger.debug("[crop] %s applying crop %s", src.name, rect)
         try:
             self._run_ffmpeg_crop(src, dst, rect)
+            return CropResult(output_path=dst, was_cropped=True, crop_rect=rect)
         except (VideoEncodingError, CropDetectionError) as exc:
             logger.exception("[crop] ffmpeg failed – copying original: %s", exc)
             self._copy_file(src, dst)
+            return CropResult(output_path=dst, was_cropped=False)
         except Exception as exc:
             logger.exception("[crop] unexpected error – copying original: %s", exc)
             self._copy_file(src, dst)
-
-        return dst
+            return CropResult(output_path=dst, was_cropped=False)
 
     # Internals
     def _get_dst_path(self, src: Path) -> Path:

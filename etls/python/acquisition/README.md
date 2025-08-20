@@ -27,7 +27,7 @@ The generic job processor follows a modular architecture with clear separation o
                 │                   │                   │
         ┌───────▼───────┐   ┌───────▼───────┐   ┌───────▼───────┐
         │ BaseETLConfig │   │ SQSQueueClient│   │BaseMessageHandler│
-        │VideoCropperConfig│ │RabbitMQClient │   │VideoCropperHandler│
+        │VideoCropperConfig││RabbitMQClient │   │VideoCropperHandler│
         │VideoToFrames… │   │ MockClient    │   │VideoToFrames…   │
         │FramesToEmbed… │   └───────────────┘   │FramesToEmbed…   │
         └───────────────┘                       └───────────────┘
