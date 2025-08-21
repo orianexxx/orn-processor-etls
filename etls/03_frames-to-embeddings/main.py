@@ -3,6 +3,7 @@
 Consumes RabbitMQ messages, downloads frames from S3, computes embeddings on
 CPU using the shared embedding processor, and upserts them into Qdrant.
 """
+
 from __future__ import annotations
 
 import json
@@ -23,15 +24,16 @@ _service_dir = Path(__file__).parent
 _etls_root = _service_dir.parent
 _repo_root = _etls_root.parent
 import sys as _sys
+
 _candidate_utils = [
-	_etls_root / "utils" / "py",
-	_repo_root / "etls" / "utils" / "py",
-	_repo_root / "utils" / "py",
+    _etls_root / "utils" / "py",
+    _repo_root / "etls" / "utils" / "py",
+    _repo_root / "utils" / "py",
 ]
 for _p in _candidate_utils:
-	if _p.exists():
-		_sys.path.insert(0, str(_p))
-		break
+    if _p.exists():
+        _sys.path.insert(0, str(_p))
+        break
 
 from src.embedding_job import (
     S3FramesDownloader,
@@ -39,12 +41,14 @@ from src.embedding_job import (
     compute_embeddings,
     prepare_qdrant_points,
 )
+from src.embedding_processor import EmbeddingProcessor, EmbeddingConfig
 from src.json_storage import JsonStorage
 
 
 # ----------------------------------------------------------------------------
 # Logging setup
 # ----------------------------------------------------------------------------
+
 
 def setup_logging(level: str) -> None:
     logging.basicConfig(
@@ -56,6 +60,7 @@ def setup_logging(level: str) -> None:
 # ----------------------------------------------------------------------------
 # Qdrant helpers
 # ----------------------------------------------------------------------------
+
 
 def ensure_collection(client: QdrantClient, collection: str, dim: int) -> None:
     try:
@@ -78,9 +83,13 @@ def upsert_points(
     wait: bool = True,
 ) -> None:
     import time as _t
+
     if not points:
         return
-    point_structs_all = [PointStruct(id=p["id"], vector=p["vector"], payload=p["payload"]) for p in points]
+    point_structs_all = [
+        PointStruct(id=p["id"], vector=p["vector"], payload=p["payload"])
+        for p in points
+    ]
     for i in range(0, len(point_structs_all), max_batch):
         batch = point_structs_all[i : i + max_batch]
         attempt = 0
@@ -99,14 +108,21 @@ def upsert_points(
 # Message handling
 # ----------------------------------------------------------------------------
 
-def handle_message(cfg: ServiceConfig, storage: JsonStorage, message: Any) -> None:
+
+def handle_message(
+    cfg: ServiceConfig,
+    storage: JsonStorage,
+    processor: "EmbeddingProcessor",
+    message: Any,
+) -> None:
     import time
     from pathlib import Path as _Path
+
     # Accept parsed dict or list (client passes parsed JSON already)
     if isinstance(message, list):
         # Process items sequentially
         for item in message:
-            handle_message(cfg, storage, item)
+            handle_message(cfg, storage, processor, item)
         return
 
     if not isinstance(message, dict):
@@ -152,15 +168,11 @@ def handle_message(cfg: ServiceConfig, storage: JsonStorage, message: Any) -> No
         downloader.download(k, local_path)
         local_paths.append(local_path)
 
-    # Compute embeddings (CPU or GPU based on config)
+    # Compute embeddings (using pre-initialized processor)
     logging.info(f"Computing embeddings on {cfg.model_device}...")
     embeddings = compute_embeddings(
         frame_paths=local_paths,
-        model_name=cfg.model_name,
-        model_device=cfg.model_device,
-        model_batch_size=cfg.model_batch_size,
-        embedding_dim=cfg.embedding_dimension,
-        hf_hub_offline=cfg.hf_hub_offline
+        processor=processor,
     )
 
     if not embeddings:
@@ -175,7 +187,11 @@ def handle_message(cfg: ServiceConfig, storage: JsonStorage, message: Any) -> No
     created_ts = int(time.time())
     for p in points:
         try:
-            local_path = _Path(p["payload"]["path"]) if isinstance(p["payload"].get("path"), str) else None
+            local_path = (
+                _Path(p["payload"]["path"])
+                if isinstance(p["payload"].get("path"), str)
+                else None
+            )
             if local_path:
                 rel = str(local_path.relative_to(cfg.frames_tmp_dir))
                 p["payload"]["path"] = rel
@@ -202,7 +218,11 @@ def handle_message(cfg: ServiceConfig, storage: JsonStorage, message: Any) -> No
         num_frames = len(points)
         duration_seconds: Optional[float] = None
         try:
-            secs = [p["payload"].get("frame_second") for p in points if p["payload"].get("frame_second") is not None]
+            secs = [
+                p["payload"].get("frame_second")
+                for p in points
+                if p["payload"].get("frame_second") is not None
+            ]
             if secs:
                 duration_seconds = float(max(secs))
         except Exception:
@@ -253,9 +273,13 @@ def handle_message(cfg: ServiceConfig, storage: JsonStorage, message: Any) -> No
             backoff=getattr(cfg, "qdrant_retry_backoff_seconds", 0.5),
             wait=getattr(cfg, "qdrant_wait_upsert", True),
         )
-        logging.info(f"Upserted {len(points)} frame embeddings to Qdrant for {platform}/{code}")
+        logging.info(
+            f"Upserted {len(points)} frame embeddings to Qdrant for {platform}/{code}"
+        )
     except Exception as e:
-        logging.error(f"Failed to upsert to Qdrant: {e}. Frame data still saved locally.")
+        logging.error(
+            f"Failed to upsert to Qdrant: {e}. Frame data still saved locally."
+        )
 
     # Cleanup downloaded frames
     for path in local_paths:
@@ -269,10 +293,15 @@ def handle_message(cfg: ServiceConfig, storage: JsonStorage, message: Any) -> No
 # Service runner
 # ----------------------------------------------------------------------------
 
+
 def run_service() -> None:
     cfg = ServiceConfig.from_env()
     setup_logging(cfg.log_level)
-    logging.info("Qdrant URL configured: %s (api_key=%s)", cfg.qdrant_url, "set" if cfg.qdrant_api_key else "not set")
+    logging.info(
+        "Qdrant URL configured: %s (api_key=%s)",
+        cfg.qdrant_url,
+        "set" if cfg.qdrant_api_key else "not set",
+    )
 
     # Initialize JSON storage
     storage = JsonStorage(Path("./qdrant"))
@@ -280,6 +309,7 @@ def run_service() -> None:
 
     # Log device info
     import torch
+
     if cfg.model_device == "auto":
         if torch.cuda.is_available():
             logging.info(f"GPU available: {torch.cuda.get_device_name(0)}")
@@ -287,6 +317,17 @@ def run_service() -> None:
             logging.info("Running on CPU (no GPU available)")
     else:
         logging.info(f"Device configured: {cfg.model_device}")
+
+    # Initialize embedding processor once (avoids re-downloading model for each message)
+    logging.info(f"Initializing embedding processor with model: {cfg.model_name}")
+    embedding_config = EmbeddingConfig(
+        model_name=cfg.model_name,
+        model_device=cfg.model_device,
+        model_batch_size=cfg.model_batch_size,
+        embedding_dim=cfg.embedding_dimension,
+    )
+    processor = EmbeddingProcessor(embedding_config, cfg.hf_hub_offline)
+    logging.info("Embedding processor initialized successfully")
 
     # Use shared RabbitMQ client (no queue declares; infra must provision queues)
     mq_client = create_mq_client(
@@ -301,7 +342,9 @@ def run_service() -> None:
         retry_ttl_base=int(os.getenv("RETRY_BACKOFF_BASE", "60000")),
         retry_ttl_multiplier=float(os.getenv("RETRY_BACKOFF_MULTIPLIER", "2.0")),
         retry_ttl_max=int(os.getenv("RETRY_BACKOFF_MAX", "300000")),
-        permanent_dlq_name=os.getenv("PERMANENT_DLQ_NAME", f"{cfg.rabbitmq_queue_name}.permanent-dlq"),
+        permanent_dlq_name=os.getenv(
+            "PERMANENT_DLQ_NAME", f"{cfg.rabbitmq_queue_name}.permanent-dlq"
+        ),
     )
 
     if not mq_client.connect():
@@ -312,13 +355,16 @@ def run_service() -> None:
 
     def _on_message(data: Any) -> None:
         nonlocal processed
-        handle_message(cfg, storage, data)
+        handle_message(cfg, storage, processor, data)
         processed += 1
         if processed >= cfg.job_message_limit:
             # Signal to stop via KeyboardInterrupt; client will re-raise for us
             raise KeyboardInterrupt("Message limit reached")
 
-    logging.info("Frames→Embeddings service started. Waiting for messages on '%s'...", cfg.rabbitmq_queue_name)
+    logging.info(
+        "Frames→Embeddings service started. Waiting for messages on '%s'...",
+        cfg.rabbitmq_queue_name,
+    )
 
     try:
         mq_client.consume_messages(
@@ -328,7 +374,9 @@ def run_service() -> None:
         )
     except KeyboardInterrupt as e:
         if "Message limit reached" in str(e):
-            logging.info("Processed job_message_limit=%d. Exiting.", cfg.job_message_limit)
+            logging.info(
+                "Processed job_message_limit=%d. Exiting.", cfg.job_message_limit
+            )
         else:
             logging.info("Service interrupted by user")
     except Exception as e:

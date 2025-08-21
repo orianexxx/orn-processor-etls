@@ -3,6 +3,7 @@
 This module downloads frames from S3, computes embeddings using the
 existing SDK embedding processor, and prepares points for Qdrant.
 """
+
 from __future__ import annotations
 
 import os
@@ -85,20 +86,9 @@ def build_frames_prefix(platform: str, code: str) -> str:
 
 def compute_embeddings(
     frame_paths: List[Path],
-    model_name: str,
-    model_device: str,
-    model_batch_size: int,
-    embedding_dim: int,
-    hf_hub_offline: bool = False,
+    processor: "EmbeddingProcessor",
 ) -> List[Tuple[Path, List[float]]]:
-    # Minimal duck-typed config expected by EmbeddingProcessor
-    cfg = EmbeddingConfig(
-        model_name=model_name,
-        model_device=model_device,
-        model_batch_size=model_batch_size,
-        embedding_dim=embedding_dim,
-    )
-    processor = EmbeddingProcessor(cfg, hf_hub_offline)
+    """Compute embeddings using a pre-initialized processor instance."""
     vectors = processor.encode_frames(frame_paths)
     # Pair paths with vectors, preserving index alignment and skipping failed decodes
     paired: List[Tuple[Path, List[float]]] = []
@@ -118,6 +108,7 @@ def prepare_qdrant_points(
 ) -> List[Dict[str, Any]]:
     """Prepare Qdrant points with video_id reference."""
     from uuid import uuid5, NAMESPACE_DNS
+
     points: List[Dict[str, Any]] = []
     for idx, (path, vector) in enumerate(embeddings):
         # Derive frame number/second from filename if present (best-effort)
@@ -158,7 +149,9 @@ def prepare_qdrant_points(
             "video_code": code,
             "path": str(path),
             "frame_number": frame_number if frame_number is not None else idx,
-            "frame_second": round(frame_second, 2) if frame_second is not None else None,
+            "frame_second": (
+                round(frame_second, 2) if frame_second is not None else None
+            ),
             "created_at": None,  # Will be set by storage
         }
         if job_id:
