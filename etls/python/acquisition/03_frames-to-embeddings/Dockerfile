@@ -18,13 +18,27 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ARG SERVICE_DIR="."
 ENV SERVICE_DIR=${SERVICE_DIR}
 
-# Copy Poetry project file and resolve dependencies
-COPY ${SERVICE_DIR}/pyproject.toml .
-RUN pip install --no-cache-dir poetry \
-    && poetry self add poetry-plugin-export \
-    && poetry export -f requirements.txt --without-hashes -o /tmp/requirements.txt \
-    && pip install --no-cache-dir -r /tmp/requirements.txt \
-    && rm -f /tmp/requirements.txt
+# Install Poetry first
+RUN pip install --no-cache-dir poetry
+
+# Copy Poetry project files and shared dependencies
+COPY ${SERVICE_DIR}/pyproject.toml ${SERVICE_DIR}/poetry.lock* ./
+COPY etls/python/_shared ./etls/python/_shared
+
+# Create symlink so poetry can find shared processor at expected relative path ../../_shared
+RUN mkdir -p ../_shared/processors && \
+    ln -sf /app/etls/python/_shared/processors/image-to-embeddings ../_shared/processors/image-to-embeddings
+
+# Configure Poetry to not create virtual environments (install directly to system)
+RUN poetry config virtualenvs.create false
+
+# First, install the shared processor as an editable package
+RUN cd etls/python/_shared/processors/image-to-embeddings && \
+    poetry install --only main
+
+# Return to service directory and install main dependencies
+WORKDIR /app
+RUN poetry install --only main --no-root
 
 # Copy the entire repository (so we can build from repo root)
 COPY . .
@@ -44,7 +58,7 @@ RUN if [ -d "/app/etls" ] && [ ! -d "/app/video-etls" ]; then \
 WORKDIR /app/$SERVICE_DIR
 
 # Ensure Python can import the service package by default
-ENV PYTHONPATH=/app/$SERVICE_DIR:/app:/app/utils
+ENV PYTHONPATH=/app/$SERVICE_DIR:/app:/app/utils:/app/etls/python/_shared/utils:/app/etls/python/_shared/processors/image-to-embeddings/src:/app/etls/python/_shared
 
 # Default command: run the ETL service
 CMD ["python3", "main.py"]

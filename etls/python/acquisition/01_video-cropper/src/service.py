@@ -30,7 +30,25 @@ def _import_shared_module(module_path: str, name: str):
     return module
 
 
-_video_cropper = _import_shared_module("processors/video_cropper.py", "video_cropper")
+# Import the new video-cropper processor package
+# Need to add the processor directory to sys.path for relative imports to work
+import sys
+
+_processor_src_dir = _shared_dir / "processors" / "video-cropper" / "src"
+if str(_processor_src_dir) not in sys.path:
+    sys.path.insert(0, str(_processor_src_dir))
+
+# Import the processor classes directly
+from processor import VideoCropper, CropResult
+
+# Import VideoCropperConfig with explicit path to avoid conflict with local config
+_processor_config_spec = importlib.util.spec_from_file_location(
+    "processor_config",
+    _shared_dir / "processors" / "video-cropper" / "src" / "config.py",
+)
+_processor_config = importlib.util.module_from_spec(_processor_config_spec)
+_processor_config_spec.loader.exec_module(_processor_config)
+VideoCropperConfig = _processor_config.VideoCropperConfig
 _rabbitmq_client = _import_shared_module(
     "clients/rabbitmq_client.py", "rabbitmq_client"
 )
@@ -51,8 +69,7 @@ _config_spec.loader.exec_module(_service_config)
 
 ServiceConfig = _service_config.ServiceConfig
 
-# Extract classes and functions
-VideoCropper = _video_cropper.VideoCropper
+# Classes imported directly above
 create_mq_client = _rabbitmq_client.create_client
 S3Client = _s3_client.S3Client
 MessageParser = _message_parser.MessageParser
@@ -82,24 +99,34 @@ class ServiceStructuredLogger(StructuredLogger):
 
 
 def _build_s3_clients(config: ServiceConfig) -> tuple[S3Client, S3Client]:
+    logger = ServiceStructuredLogger("s3-client-factory")
     input_bucket = getattr(config, "s3_input_bucket", None) or "oriane-contents"
     output_bucket = getattr(config, "s3_output_bucket", None) or "oriane-crops"
 
-    s3_download = S3Client(
-        bucket_name=input_bucket,
-        region=config.s3_region,
-        endpoint_url=getattr(config, "s3_endpoint_url", None),
-        access_key=getattr(config, "aws_access_key_id", None),
-        secret_key=getattr(config, "aws_secret_access_key", None),
-    )
+    # Check if we should use mock S3 for testing
+    use_mock_s3 = os.getenv("USE_MOCK_S3", "false").lower() in ("true", "1", "yes")
 
-    s3_upload = S3Client(
-        bucket_name=output_bucket,
-        region=config.s3_region,
-        endpoint_url=getattr(config, "s3_endpoint_url", None),
-        access_key=getattr(config, "aws_access_key_id", None),
-        secret_key=getattr(config, "aws_secret_access_key", None),
-    )
+    if use_mock_s3:
+        MockS3Client = _s3_client.MockS3Client
+        logger.info("Using mock S3 clients for testing")
+        s3_download = MockS3Client(bucket_name=input_bucket)
+        s3_upload = MockS3Client(bucket_name=output_bucket)
+    else:
+        s3_download = S3Client(
+            bucket_name=input_bucket,
+            region=config.s3_region,
+            endpoint_url=getattr(config, "s3_endpoint_url", None),
+            access_key=getattr(config, "aws_access_key_id", None),
+            secret_key=getattr(config, "aws_secret_access_key", None),
+        )
+
+        s3_upload = S3Client(
+            bucket_name=output_bucket,
+            region=config.s3_region,
+            endpoint_url=getattr(config, "s3_endpoint_url", None),
+            access_key=getattr(config, "aws_access_key_id", None),
+            secret_key=getattr(config, "aws_secret_access_key", None),
+        )
     return s3_download, s3_upload
 
 
@@ -176,8 +203,9 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
         circuit_breaker["failures"] += 1
         circuit_breaker["last_failure"] = time.time()
 
-    # Processor
-    processor = VideoCropper(config)
+    # Initialize video cropper processor with proper config
+    processor_config = VideoCropperConfig(tmp_dir=config.tmp_dir)
+    processor = VideoCropper(processor_config)
     if not processor.is_available():
         logger.critical("ffmpeg not available")
         sys.exit(1)
@@ -336,11 +364,21 @@ def service_mode(config: ServiceConfig, message_limit: Optional[int] = None) -> 
                 logger.info(
                     "Starting crop processing", video_id=video_id, trace_id=trace_id
                 )
-                processed_path = processor.crop_video(
+                # Use the new crop_video method that returns CropResult
+                crop_result = processor.crop_video(
                     local_path, output_dir / local_path.name
                 )
+
+                logger.info(
+                    "Crop processing completed",
+                    video_id=video_id,
+                    was_cropped=crop_result.was_cropped,
+                    crop_rect=crop_result.crop_rect,
+                    trace_id=trace_id,
+                )
+
                 s3_transfer.upload(
-                    processed_path,
+                    crop_result.output_path,
                     output_key,
                     output_bucket=getattr(config, "s3_output_bucket", None),
                 )

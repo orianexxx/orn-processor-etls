@@ -32,6 +32,31 @@ get_float = _config_env.get_float
 load_env_file = _config_env.load_env_file
 
 
+def get_required_with_prefix(name: str) -> str:
+    """Get required environment variable, checking both ORN_ prefixed and non-prefixed versions."""
+    # Special mapping for AWS S3 variables that have different ORN_ naming
+    aws_s3_mapping = {
+        "S3_INPUT_BUCKET": "ORN_AWS_S3_INPUT_BUCKET",
+        "S3_OUTPUT_BUCKET": "ORN_AWS_S3_OUTPUT_BUCKET",
+    }
+
+    # Check if this is an AWS S3 variable that needs special mapping
+    if name in aws_s3_mapping:
+        special_name = aws_s3_mapping[name]
+        value = os.getenv(special_name)
+        if value is not None:
+            return value
+
+    # Try the standard ORN_ prefixed version
+    orn_name = f"ORN_{name}"
+    value = os.getenv(orn_name)
+    if value is not None:
+        return value
+
+    # Fall back to non-prefixed version
+    return get_required(name)
+
+
 class ServiceConfig:
     """Configuration for the Video Cropper service."""
 
@@ -42,55 +67,68 @@ class ServiceConfig:
             load_env_file(env_file)
 
         # Processing Configuration
-        self.tmp_dir = Path(get_required("TMP_DIR"))
+        self.tmp_dir = Path(get_required_with_prefix("TMP_DIR"))
 
         # S3 Configuration
-        self.aws_access_key_id = get_required("AWS_ACCESS_KEY_ID")
-        self.aws_secret_access_key = get_required("AWS_SECRET_ACCESS_KEY")
-        self.s3_region = get_required("AWS_REGION")
-        self.s3_input_bucket = get_required("S3_INPUT_BUCKET")
-        self.s3_output_bucket = get_required("S3_OUTPUT_BUCKET")
+        self.aws_access_key_id = get_required_with_prefix("AWS_ACCESS_KEY_ID")
+        self.aws_secret_access_key = get_required_with_prefix("AWS_SECRET_ACCESS_KEY")
+        self.s3_region = get_required_with_prefix("AWS_REGION")
+        self.s3_input_bucket = get_required_with_prefix("S3_INPUT_BUCKET")
+        self.s3_output_bucket = get_required_with_prefix("S3_OUTPUT_BUCKET")
 
         # RabbitMQ connection
-        self.rabbitmq_host = get_required("RABBITMQ_HOST")
-        self.rabbitmq_vhost = get_required("RABBITMQ_VHOST")
-        self.rabbitmq_protocol = get_required("RABBITMQ_PROTOCOL")
-        self.rabbitmq_port = get_int("RABBITMQ_PORT")
-        self.rabbitmq_username = get_required("RABBITMQ_USERNAME")
-        self.rabbitmq_password = get_required("RABBITMQ_PASSWORD")
+        self.rabbitmq_host = get_required_with_prefix("RABBITMQ_HOST")
+        self.rabbitmq_vhost = get_required_with_prefix("RABBITMQ_VHOST")
+        self.rabbitmq_protocol = get_required_with_prefix("RABBITMQ_PROTOCOL")
+        # Handle port with prefix support
+        if os.getenv("ORN_RABBITMQ_PORT"):
+            self.rabbitmq_port = get_int("ORN_RABBITMQ_PORT")
+        else:
+            self.rabbitmq_port = get_int("RABBITMQ_PORT")
+        self.rabbitmq_username = get_required_with_prefix("RABBITMQ_USERNAME")
+        self.rabbitmq_password = get_required_with_prefix("RABBITMQ_PASSWORD")
         # RabbitMQ queues
-        self.rabbitmq_queue_name = get_required("RABBITMQ_QUEUE_NAME")
-        self.rabbitmq_dlq_exchange_name = get_required("RABBITMQ_DLQ_EXCHANGE_NAME")
-        self.rabbitmq_dlq_exchange_routing_key = get_required(
+        self.rabbitmq_queue_name = get_required_with_prefix("RABBITMQ_QUEUE_NAME")
+        self.rabbitmq_dlq_exchange_name = get_required_with_prefix(
+            "RABBITMQ_DLQ_EXCHANGE_NAME"
+        )
+        self.rabbitmq_dlq_exchange_routing_key = get_required_with_prefix(
             "RABBITMQ_DLQ_EXCHANGE_ROUTING_KEY"
         )
-        self.rabbitmq_next_queue_exchange_name = get_required(
+        self.rabbitmq_next_queue_exchange_name = get_required_with_prefix(
             "RABBITMQ_NEXT_QUEUE_EXCHANGE_NAME"
         )
-        self.rabbitmq_next_queue_exchange_routing_key = get_required(
+        self.rabbitmq_next_queue_exchange_routing_key = get_required_with_prefix(
             "RABBITMQ_NEXT_QUEUE_EXCHANGE_ROUTING_KEY"
         )
-        self.rabbitmq_max_retries = get_int("RABBITMQ_MAX_RETRIES")
-        self.rabbitmq_retry_ttl_base = get_int("RABBITMQ_RETRY_BACKOFF_BASE")
-        self.rabbitmq_retry_ttl_multiplier = get_int("RABBITMQ_RETRY_TTL_MULTIPLIER")
-        self.rabbitmq_retry_ttl_max = get_int("RABBITMQ_RETRY_TTL_MAX")
+        # Handle RabbitMQ integers with prefix support
+        self.rabbitmq_max_retries = (
+            get_int("ORN_RABBITMQ_MAX_RETRIES")
+            if os.getenv("ORN_RABBITMQ_MAX_RETRIES")
+            else get_int("RABBITMQ_MAX_RETRIES")
+        )
+        self.rabbitmq_retry_ttl_base = (
+            get_int("ORN_RABBITMQ_RETRY_BACKOFF_BASE")
+            if os.getenv("ORN_RABBITMQ_RETRY_BACKOFF_BASE")
+            else get_int("RABBITMQ_RETRY_BACKOFF_BASE")
+        )
+        self.rabbitmq_retry_ttl_multiplier = (
+            get_int("ORN_RABBITMQ_RETRY_TTL_MULTIPLIER")
+            if os.getenv("ORN_RABBITMQ_RETRY_TTL_MULTIPLIER")
+            else get_int("RABBITMQ_RETRY_TTL_MULTIPLIER")
+        )
+        self.rabbitmq_retry_ttl_max = (
+            get_int("ORN_RABBITMQ_RETRY_TTL_MAX")
+            if os.getenv("ORN_RABBITMQ_RETRY_TTL_MAX")
+            else get_int("RABBITMQ_RETRY_TTL_MAX")
+        )
+        self.rabbitmq_enable_dlq = True  # Always enable DLQ for production reliability
 
-        # Video Crop Configuration
-        self.crop_probes = get_int("ORN_CROP_PROBES")
-        self.crop_clip_secs = get_int("ORN_CROP_CLIP_SECS")
-        self.crop_safe_margin = get_int("ORN_CROP_SAFE_MARGIN")
-        self.crop_detect_args = get_required("ORN_CROP_CROPDETECT")
-        self.crop_min_ratio = float(get_required("ORN_MIN_CROP_RATIO"))
-        self.crop_downscale = float(get_required("ORN_DOWNSCALE"))
-        self.crop_hwaccel = get_required("ORN_CROP_HWACCEL")
-        self.crop_encoder = get_required("ORN_CROP_ENCODER")
-        self.crop_preset = get_required("ORN_CROP_PRESET")
-        self.crop_tune = get_required("ORN_CROP_TUNE")
-        self.crop_cq = get_int("ORN_CROP_CQ")
-        self.crop_min_crop_ratio = get_float("ORN_MIN_CROP_RATIO")
+        # Video Crop Configuration - now handled by VideoCropperConfig
+        # Keep only essential service-level config, processor config is separate
 
         # Logging
-        self.log_level = get_required("LOG_LEVEL")
+        self.log_level = get_required_with_prefix("LOG_LEVEL")
 
         # Validate configuration after loading
         self._validate_configuration()
@@ -128,19 +166,7 @@ class ServiceConfig:
         if not self.s3_input_bucket or not self.s3_output_bucket:
             errors.append("S3 input and output buckets must be specified")
 
-        # Validate crop parameters
-        if self.crop_probes <= 0:
-            errors.append("Crop probes must be positive")
-        if self.crop_clip_secs <= 0:
-            errors.append("Crop clip seconds must be positive")
-        if self.crop_safe_margin < 0:
-            errors.append("Crop safe margin must be non-negative")
-        if not (0.0 <= self.crop_min_ratio <= 1.0):
-            errors.append("Crop minimum ratio must be between 0.0 and 1.0")
-        if not (0.1 <= self.crop_downscale <= 1.0):
-            errors.append("Crop downscale must be between 0.1 and 1.0")
-        if not (0 <= self.crop_cq <= 51):
-            errors.append("Crop CQ must be between 0 and 51")
+        # Crop parameters now validated by VideoCropperConfig
 
         # Validate RabbitMQ settings
         if self.rabbitmq_port <= 0 or self.rabbitmq_port > 65535:
@@ -181,13 +207,6 @@ class ServiceConfig:
             ),
             "tmp_dir_writable": self.tmp_dir.exists()
             and os.access(self.tmp_dir, os.W_OK),
-            "timeouts_configured": all(
-                [
-                    self.crop_detect_timeout > 0,
-                    self.crop_encode_timeout > 0,
-                    self.s3_operation_timeout > 0,
-                ]
-            ),
         }
 
     def validate(self) -> None:
@@ -227,25 +246,7 @@ class ServiceConfig:
         if self.rabbitmq_retry_ttl_max <= 0:
             raise ConfigurationError("rabbitmq_retry_ttl_max must be > 0")
 
-        # Validate crop configuration
-        if self.crop_clip_secs <= 0:
-            raise ConfigurationError("crop_clip_secs must be > 0")
-
-        if self.crop_safe_margin < 0:
-            raise ConfigurationError("crop_safe_margin must be >= 0")
-
-        if self.crop_cq < 0 or self.crop_cq > 51:
-            raise ConfigurationError("crop_cq must be between 0 and 51")
-
-        # Validate timeouts
-        if self.crop_detect_timeout <= 0:
-            raise ConfigurationError("crop_detect_timeout must be > 0")
-
-        if self.crop_encode_timeout <= 0:
-            raise ConfigurationError("crop_encode_timeout must be > 0")
-
-        if self.s3_operation_timeout <= 0:
-            raise ConfigurationError("s3_operation_timeout must be > 0")
+        # Crop configuration validation now handled by VideoCropperConfig
 
     def __repr__(self) -> str:
         """String representation of config (without sensitive data)."""

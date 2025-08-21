@@ -19,7 +19,7 @@ RABBITMQ_PORT="${RABBITMQ_PORT:-5672}"
 RABBITMQ_VHOST="${RABBITMQ_VHOST:-/}"
 RABBITMQ_USERNAME="${RABBITMQ_USERNAME:-etl_e2e_user}"
 RABBITMQ_PASSWORD="${RABBITMQ_PASSWORD:-etl_e2e_pass_123}"
-RABBITMQ_QUEUE="${RABBITMQ_QUEUE:-video-cropper}"
+RABBITMQ_QUEUE="${RABBITMQ_QUEUE:-video-cropper.q}"
 
 # Verification retries
 VERIFY_RETRIES="${VERIFY_RETRIES:-10}"
@@ -93,6 +93,7 @@ docker run --rm --network host \
   -w "$SERVICE_DIR_IN_IMG" \
   -e PYTHONPATH="$SERVICE_DIR_IN_IMG:/app:/app/utils" \
   -e RABBITMQ_QUEUE_NAME="$RABBITMQ_QUEUE" \
+  -v "$REPO_ROOT/etls/python/acquisition/01_video-cropper/config:$SERVICE_DIR_IN_IMG/config:ro" \
   "$IMAGE_NAME" python3 src/main.py --log-level INFO --message-limit "$PUBLISHED_COUNT"
 
 # 4) Verify outputs exist in S3

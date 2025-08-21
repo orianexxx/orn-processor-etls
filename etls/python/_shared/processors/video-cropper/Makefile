@@ -77,7 +77,7 @@ cli-gpu-metrics:
 	$(PYTHON) src/cli.py --batch tests/input/ --output tests/output/cli/gpu_metrics/ --gpu --metrics --performance-report
 
 pytest:
-	$(POETRY) run pytest tests/ -v
+	$(POETRY) run python -m pytest tests/ -v
 
 format:
 	$(POETRY) run black src/ tests/

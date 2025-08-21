@@ -82,11 +82,7 @@ def main():
             else:
                 # Use test videos
                 test_input_dir = Path(__file__).parent / "input"
-                for video_dir in test_input_dir.iterdir():
-                    if video_dir.is_dir():
-                        video_file = video_dir / "video.mp4"
-                        if video_file.exists():
-                            input_videos.append(video_file)
+                input_videos = list(test_input_dir.glob("*.mp4"))
 
             if not input_videos:
                 print("❌ No input videos found")

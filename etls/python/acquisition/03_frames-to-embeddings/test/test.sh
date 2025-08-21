@@ -3,7 +3,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
-REPO_ROOT="$(readlink -f "$SCRIPT_DIR/../../..")"
+REPO_ROOT="$(readlink -f "$SCRIPT_DIR/../../../../../")"
 SERVICE_DIR_IN_IMG="/app/etls/03_frames-to-embeddings"
 TEST_DIR_HOST="$SCRIPT_DIR"
 TEST_MESSAGES_JSON="$TEST_DIR_HOST/test_messages.json"
@@ -12,8 +12,8 @@ TEST_MESSAGES_JSON="$TEST_DIR_HOST/test_messages.json"
 IMAGE_NAME="${IMAGE_NAME:-orn-etl-frames-to-embeddings-py:latest}"
 export FRAMES_TO_EMBEDDINGS_IMAGE="$IMAGE_NAME"
 
-# Optionally load service .env to export AWS and other vars to host env
-ENV_FILE="$REPO_ROOT/etls/03_frames-to-embeddings/config/.env"
+# Optionally load service .env to export AWS and other vars to host env  
+ENV_FILE="$REPO_ROOT/etls/python/acquisition/03_frames-to-embeddings/config/.env"
 if [[ -f "$ENV_FILE" ]]; then
   set -a
   # shellcheck disable=SC1090
@@ -22,14 +22,31 @@ if [[ -f "$ENV_FILE" ]]; then
   echo "[e2e] Loaded env from $ENV_FILE"
 fi
 
-# Prefer local Qdrant for tests unless explicitly opted out, even if QDRANT_URL is set in env.
-# This avoids accidentally using production/remote Qdrant settings from .env during local E2E runs.
-if [[ "${USE_LOCAL_QDRANT:-1}" == "1" || "${USE_LOCAL_QDRANT:-}" =~ ^(true|yes|on)$ ]]; then
+# CRITICAL: Check if we're in test mode (test_image.sh sets this flag)
+TEST_MODE_FLAG_FILE="/tmp/orn-e2e-test-mode"
+if [[ -f "$TEST_MODE_FLAG_FILE" ]]; then
+  echo "[e2e] 🧪 TEST MODE DETECTED - FORCING local services (overriding .env)"
+  
+  # Force local Qdrant (override any .env settings)
   unset QDRANT_URL
+  unset QDRANT_API_URL  
+  unset QDRANT_API_KEY
   export QDRANT_HOST="127.0.0.1"
-  # Respect an explicitly provided port, otherwise default to 6333
-  export QDRANT_PORT="${QDRANT_PORT:-6333}"
-  export QDRANT_HTTP_PORT="${QDRANT_HTTP_PORT:-$QDRANT_PORT}"
+  export QDRANT_PORT="6333"
+  export QDRANT_SCHEME="http"
+  export QDRANT_HTTP_PORT="6333"
+  export USE_LOCAL_QDRANT="true"
+  
+  # Force local RabbitMQ with correct credentials (override any .env settings)
+  export RABBITMQ_HOST="localhost"
+  export RABBITMQ_PORT="5672"
+  export RABBITMQ_USERNAME="etl_e2e_user"
+  export RABBITMQ_PASSWORD="etl_e2e_pass_123"
+  export RABBITMQ_VHOST="/"
+  
+  echo "[e2e] ✅ Local services forced (test mode):"
+  echo "[e2e]    - Qdrant: http://127.0.0.1:6333"
+  echo "[e2e]    - RabbitMQ: localhost:5672 (user: $RABBITMQ_USERNAME)"
 fi
 
 # RabbitMQ connection
@@ -95,22 +112,22 @@ echo "[e2e] RabbitMQ: ${RABBITMQ_HOST}:${RABBITMQ_PORT} | Qdrant: ${QDRANT_URL:-
 echo "[e2e] Building Docker image..."
 if [[ "${DOCKER_TEST_VERBOSE:-0}" == "1" || "${DOCKER_TEST_VERBOSE:-}" =~ ^(true|yes)$ ]]; then
   docker build -t "$IMAGE_NAME" \
-    -f "$REPO_ROOT/etls/03_frames-to-embeddings/Dockerfile" \
-    --build-arg SERVICE_DIR="etls/03_frames-to-embeddings" \
+    -f "$REPO_ROOT/etls/python/acquisition/03_frames-to-embeddings/Dockerfile" \
+    --build-arg SERVICE_DIR="etls/python/acquisition/03_frames-to-embeddings" \
     "$REPO_ROOT"
 else
   docker build -t "$IMAGE_NAME" \
-    -f "$REPO_ROOT/etls/03_frames-to-embeddings/Dockerfile" \
-    --build-arg SERVICE_DIR="etls/03_frames-to-embeddings" \
+    -f "$REPO_ROOT/etls/python/acquisition/03_frames-to-embeddings/Dockerfile" \
+    --build-arg SERVICE_DIR="etls/python/acquisition/03_frames-to-embeddings" \
     "$REPO_ROOT" >/dev/null
 fi
 
 # 1) Ensure RabbitMQ and Qdrant are up
 echo "[e2e] Starting RabbitMQ (docker compose) if needed..."
 if [[ "${DOCKER_TEST_VERBOSE:-0}" == "1" || "${DOCKER_TEST_VERBOSE:-}" =~ ^(true|yes)$ ]]; then
-  docker compose -f "$REPO_ROOT/rabbit-mq/docker-compose.yml" up -d
+  docker compose -f "$REPO_ROOT/rabbitmq/docker-compose.yml" up -d
 else
-  docker compose -f "$REPO_ROOT/rabbit-mq/docker-compose.yml" up -d >/dev/null
+  docker compose -f "$REPO_ROOT/rabbitmq/docker-compose.yml" up -d >/dev/null
 fi
 
 echo "[e2e] Waiting for RabbitMQ container health..."
@@ -140,12 +157,13 @@ PY
 )"
 fi
 if [[ "$_target_host" == "127.0.0.1" || "$_target_host" == "localhost" || -z "$_target_host" ]]; then
-  echo "[e2e] Starting Qdrant (docker compose) if needed..."
+  echo "[e2e] Starting local Qdrant with collections setup..."
   if [[ "${DOCKER_TEST_VERBOSE:-0}" == "1" || "${DOCKER_TEST_VERBOSE:-}" =~ ^(true|yes)$ ]]; then
-    docker compose -f "$REPO_ROOT/qdrant/docker-compose.yml" up -d
+    cd "$REPO_ROOT/qdrant" && ./start.sh docker
   else
-    docker compose -f "$REPO_ROOT/qdrant/docker-compose.yml" up -d >/dev/null
+    cd "$REPO_ROOT/qdrant" && ./start.sh docker >/dev/null
   fi
+  cd - >/dev/null  # Return to original directory
 else
   echo "[e2e] Skipping local Qdrant; using remote: ${QDRANT_URL}"
 fi
@@ -216,6 +234,17 @@ while true; do
   sleep 1
 done
 
+# ========================================================================
+# Setup local Qdrant with production collections (isolated for testing)
+# ========================================================================
+echo "[e2e] 🔍 Setting up local Qdrant with production collections..."
+
+# Use production collection names in isolated local environment
+echo "[e2e] 📊 Using production collection schema:"
+echo "[e2e]   - QDRANT_FRAMES_COLLECTION=${QDRANT_FRAMES_COLLECTION:-watched_frames}"
+echo "[e2e]   - QDRANT_VIDEO_COLLECTION=${QDRANT_VIDEO_COLLECTION:-watched_videos}"
+export EMBEDDING_DIMENSION="${EMBEDDING_DIMENSION:-512}"
+
 # Enable verbose logging for subprocesses inside pytest
 export DOCKER_TEST_VERBOSE=1
 
@@ -240,7 +269,7 @@ PY
 
 # 3) Run pytest-driven E2E which will publish, consume, and verify
 export TEST_MESSAGES_PATH="$TMP_MSGS"
-pytest -vv "$REPO_ROOT/etls/03_frames-to-embeddings/test/docker_e2e_test.py" -k e2e -s
+pytest -vv "$REPO_ROOT/etls/python/acquisition/03_frames-to-embeddings/test/docker_e2e_test.py" -k e2e -s
 
 
 

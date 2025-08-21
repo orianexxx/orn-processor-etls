@@ -1,4 +1,5 @@
 """Service configuration for Frames → Embeddings ETL."""
+
 from __future__ import annotations
 
 import os
@@ -37,18 +38,17 @@ from config_env import (  # type: ignore E402
 
 @dataclass
 class ServiceConfig:
-    # Directories
+    # Fields without defaults must come first
+
+    # Directories (required)
     tmp_dir: Path
     frames_tmp_dir: Path
 
-    # S3
+    # S3 (required)
     aws_region: str
     s3_frames_bucket: str
-    s3_endpoint_url: Optional[str] = None
-    aws_access_key: Optional[str] = None
-    aws_secret_key: Optional[str] = None
 
-    # RabbitMQ
+    # RabbitMQ (required)
     mq_host: str
     mq_port: int
     mq_user: str
@@ -61,7 +61,18 @@ class ServiceConfig:
     idle_timeout_seconds: float
     exit_on_idle: bool
 
-    # Qdrant
+    # Health/Logging (required)
+    health_check_port: int
+    log_level: str
+
+    # Fields with defaults come last
+
+    # S3 (optional)
+    s3_endpoint_url: Optional[str] = None
+    aws_access_key: Optional[str] = None
+    aws_secret_key: Optional[str] = None
+
+    # Qdrant (with defaults)
     qdrant_url: str = "http://localhost:6333"
     qdrant_api_key: Optional[str] = None
     qdrant_collection: str = "watched_frames"
@@ -74,14 +85,10 @@ class ServiceConfig:
     qdrant_retry_backoff_seconds: float = 0.5
     qdrant_wait_upsert: bool = True
 
-    # Model
+    # Model (with defaults)
     model_name: str = "jinaai/jina-clip-v2"
     model_device: str = "cpu"  # cpu, cuda, mps, or auto
     model_batch_size: int = 32
-
-    # Health/Logging
-    health_check_port: int
-    log_level: str
 
     @classmethod
     def from_env(cls, env_file: Optional[Path] = None) -> "ServiceConfig":
@@ -95,6 +102,7 @@ class ServiceConfig:
         # 1) If QDRANT_URL is explicitly set, use it
         # 2) Else, derive from QDRANT_HOST/SCHEME/PORT (sanitizing if host contains scheme or port)
         from urllib.parse import urlparse
+
         # Accept QDRANT_API_URL as an alias for QDRANT_URL
         explicit_url = os.getenv("QDRANT_URL") or os.getenv("QDRANT_API_URL")
         # Support QDRANT_HOST possibly containing a scheme and optional trailing slash
@@ -123,10 +131,16 @@ class ServiceConfig:
             elif parsed_scheme:
                 scheme = parsed_scheme
             else:
-                scheme = "http" if host_only in {"", "localhost", "127.0.0.1"} else "https"
+                scheme = (
+                    "http" if host_only in {"", "localhost", "127.0.0.1"} else "https"
+                )
 
             # Determine port
-            explicit_port = q_port_env if (os.getenv("QDRANT_PORT") or os.getenv("QDRANT_HTTP_PORT")) else None
+            explicit_port = (
+                q_port_env
+                if (os.getenv("QDRANT_PORT") or os.getenv("QDRANT_HTTP_PORT"))
+                else None
+            )
             port = explicit_port or (str(parsed_port) if parsed_port else None)
 
             derived_qdrant_url = f"{scheme}://{host_only}:{port}"
@@ -134,7 +148,7 @@ class ServiceConfig:
         # Decide default prefer_grpc based on final URL if not explicitly set
         prefer_grpc_env = os.getenv("QDRANT_PREFER_GRPC")
         auto_prefer_grpc = False
-        final_url = (explicit_url or derived_qdrant_url or "http://localhost:6333")
+        final_url = explicit_url or derived_qdrant_url or "http://localhost:6333"
         is_remote_https = False
         try:
             parsed_final = urlparse(final_url)
@@ -143,7 +157,11 @@ class ServiceConfig:
             if not prefer_grpc_env:
                 # Default to HTTP for remote HTTPS behind ingress
                 auto_prefer_grpc = False
-            is_remote_https = (_scheme == "https" and _host not in {"", "localhost", "127.0.0.1"})
+            is_remote_https = _scheme == "https" and _host not in {
+                "",
+                "localhost",
+                "127.0.0.1",
+            }
         except Exception:
             pass
 
@@ -167,7 +185,9 @@ class ServiceConfig:
             mq_pass=_get_required("RABBITMQ_PASSWORD"),
             rabbitmq_queue_name=_get_required("RABBITMQ_QUEUE_NAME"),
             rabbitmq_dlq_exchange_name=_get_required("RABBITMQ_DLQ_EXCHANGE_NAME"),
-            rabbitmq_dlq_exchange_routing_key=_get_required("RABBITMQ_DLQ_EXCHANGE_ROUTING_KEY"),
+            rabbitmq_dlq_exchange_routing_key=_get_required(
+                "RABBITMQ_DLQ_EXCHANGE_ROUTING_KEY"
+            ),
             mq_vhost=os.getenv("RABBITMQ_VHOST", "/"),
             job_message_limit=_get_int("JOB_MESSAGE_LIMIT", 100),
             idle_timeout_seconds=_get_float("IDLE_TIMEOUT_SECONDS", 5.0),
@@ -181,14 +201,34 @@ class ServiceConfig:
                 or os.getenv("QDRANT_COLLECTION")
                 or "watched_frames"
             ),
-            watched_videos_collection=os.getenv("QDRANT_VIDEO_COLLECTION", "watched_videos"),
+            watched_videos_collection=os.getenv(
+                "QDRANT_VIDEO_COLLECTION", "watched_videos"
+            ),
             embedding_dimension=int(os.getenv("EMBEDDING_DIMENSION", "512")),
-            qdrant_prefer_grpc=(auto_prefer_grpc if not prefer_grpc_env else (prefer_grpc_env.strip().lower() in {"1","true","yes","on"})),
-            qdrant_timeout_seconds=float(os.getenv("QDRANT_TIMEOUT_SECONDS", os.getenv("QDRANT_TIMEOUT", "60.0"))),
+            qdrant_prefer_grpc=(
+                auto_prefer_grpc
+                if not prefer_grpc_env
+                else (prefer_grpc_env.strip().lower() in {"1", "true", "yes", "on"})
+            ),
+            qdrant_timeout_seconds=float(
+                os.getenv("QDRANT_TIMEOUT_SECONDS", os.getenv("QDRANT_TIMEOUT", "60.0"))
+            ),
             qdrant_upsert_max_batch=int(os.getenv("QDRANT_UPSERT_MAX_BATCH", "32")),
-            qdrant_request_retries=int(os.getenv("QDRANT_REQUEST_RETRIES", os.getenv("MAX_RETRIES", "3"))),
-            qdrant_retry_backoff_seconds=float(os.getenv("QDRANT_RETRY_BACKOFF_SECONDS", os.getenv("RETRY_BACKOFF_BASE", "0.5"))),
-            qdrant_wait_upsert=(os.getenv("QDRANT_WAIT_UPSERT", "").strip().lower() in {"1","true","yes","on"} if os.getenv("QDRANT_WAIT_UPSERT") is not None else (not is_remote_https)),
+            qdrant_request_retries=int(
+                os.getenv("QDRANT_REQUEST_RETRIES", os.getenv("MAX_RETRIES", "3"))
+            ),
+            qdrant_retry_backoff_seconds=float(
+                os.getenv(
+                    "QDRANT_RETRY_BACKOFF_SECONDS",
+                    os.getenv("RETRY_BACKOFF_BASE", "0.5"),
+                )
+            ),
+            qdrant_wait_upsert=(
+                os.getenv("QDRANT_WAIT_UPSERT", "").strip().lower()
+                in {"1", "true", "yes", "on"}
+                if os.getenv("QDRANT_WAIT_UPSERT") is not None
+                else (not is_remote_https)
+            ),
             model_name=os.getenv("MODEL_NAME", "jinaai/jina-clip-v2"),
             model_device=os.getenv("MODEL_DEVICE", "cpu"),
             model_batch_size=int(os.getenv("MODEL_BATCH_SIZE", "32")),

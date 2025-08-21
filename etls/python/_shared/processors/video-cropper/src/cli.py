@@ -366,10 +366,15 @@ Examples:
                     print(f"📊 Size change: {result['size_change_percent']:+.1f}%")
 
                 # Save metrics if requested
-                if args.metrics:
-                    with open(args.metrics, "w") as f:
+                if args.save_metrics:
+                    with open(args.save_metrics, "w") as f:
                         json.dump(result, f, indent=2)
-                    print(f"📋 Metrics saved to: {args.metrics}")
+                    print(f"📋 Metrics saved to: {args.save_metrics}")
+
+                # Print JSON metrics to stdout if --metrics flag is used
+                if args.metrics and not args.save_metrics:
+                    print(json.dumps(result, indent=2))
+                    sys.stdout.flush()
 
                 return 0 if result["success"] else 1
 
@@ -426,11 +431,16 @@ Examples:
                         )
 
                 # Save metrics if requested
-                if args.metrics:
-                    with open(args.metrics, "w") as f:
+                if args.save_metrics:
+                    with open(args.save_metrics, "w") as f:
                         json.dump(result, f, indent=2)
                     if not args.quiet:
-                        print(f"📋 Metrics saved to: {args.metrics}")
+                        print(f"📋 Metrics saved to: {args.save_metrics}")
+
+                # Print JSON metrics to stdout if --metrics flag is used
+                if args.metrics and not args.save_metrics:
+                    print(json.dumps(result, indent=2))
+                    sys.stdout.flush()
 
                 return 0 if result["success"] else 1
 
