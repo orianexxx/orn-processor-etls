@@ -1,143 +1,141 @@
-"""Local Embedding Processor for Frames→Embeddings ETL (no external context deps)."""
+"""Optimal Embedding Processor for Jina CLIP V2 with ONNX/TensorRT for production."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import torch
+import onnxruntime as ort
+from optimum.onnxruntime import ORTModelForFeatureExtraction
+from transformers import AutoProcessor
 from PIL import Image
 
 
 @dataclass
 class EmbeddingConfig:
-    model_name: str
-    model_device: str = "cpu"  # cpu, cuda, mps
-    model_batch_size: int = 32
-    embedding_dim: int = 512
+    """Configuration for the EmbeddingProcessor."""
+
+    model_name: str = "jinaai/jina-clip-v2"
+    model_batch_size: int = (
+        128  # Tune based on GPU memory (e.g., 128 for A100 with FP16)
+    )
+    embedding_dim: int = 512  # Truncate to this dim (Matryoshka-compatible)
 
 
 class EmbeddingProcessor:
+    """EmbeddingProcessor for Jina CLIP V2 with ONNX/TensorRT for production."""
+
     def __init__(self, cfg: EmbeddingConfig, hf_hub_offline: bool = False):
         self.cfg = cfg
-        self.device = self._select_device(cfg.model_device)
+        self.hf_hub_offline = hf_hub_offline
         self.model = None
         self.processor = None
-        self.providers = None
-        self.hf_hub_offline = hf_hub_offline
-        self._needs_truncation = False
+        self._needs_truncation = cfg.embedding_dim != 1024
         self._load_model()
-
-    def _select_device(self, pref: str):
-        """Select device with automatic GPU detection."""
-        if pref == "auto":
-            # Auto-detect best available device
-            if torch.cuda.is_available():
-                return torch.device("cuda")
-            elif torch.backends.mps.is_available():
-                return torch.device("mps")
-            else:
-                return torch.device("cpu")
-        elif pref == "cuda" and torch.cuda.is_available():
-            return torch.device("cuda")
-        elif pref == "mps" and torch.backends.mps.is_available():
-            return torch.device("mps")
-        else:
-            return torch.device("cpu")
+        # For parallel image loading (I/O-bound)
+        self.executor = ThreadPoolExecutor(max_workers=12)  # Tune workers to CPU cores
 
     def _load_model(self) -> None:
-        name = self.cfg.model_name.lower()
-        self.providers = [
-            "TensorrtExecutionProvider",
-            "CUDAExecutionProvider",
-            #"MPSExecutionProvider",
-            "CPUExecutionProvider",
-        ]
-        if "jina-clip" in name:
-            from transformers import AutoProcessor
-            from optimum.onnxruntime import ORTModelForFeatureExtraction
-            #self.model = AutoModel.from_pretrained(
-            #    self.cfg.model_name,
-            #    trust_remote_code=True,
-            #    local_files_only=self.hf_hub_offline,
-            #    torch_dtype=torch.float16 if self.device.type == "cuda" else torch.float32,
-            #).to(self.device)
+        """Load the model."""
+        # Optimal session options
+        session_options = ort.SessionOptions()
+        session_options.enable_mem_pattern = True
+        session_options.graph_optimization_level = (
+            ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        )
 
-            self.model = ORTModelForFeatureExtraction.from_pretrained(
-                self.cfg.model_name,
-                trust_remote_code=True,
-                local_files_only=self.hf_hub_offline,
-                subfolder="onnx",
-                file_name="model_fp16.onnx",
-                providers=self.providers,
+        # Select provider: TensorRT for peak perf, fallback to CUDA
+        available_providers = ort.get_available_providers()
+        selected_provider = (
+            "TensorrtExecutionProvider"
+            if "TensorrtExecutionProvider" in available_providers
+            else (
+                "CUDAExecutionProvider"
+                if "CUDAExecutionProvider" in available_providers
+                else "CPUExecutionProvider"
             )
+        )
 
-            self.processor = AutoProcessor.from_pretrained(
-                self.cfg.model_name,
-                trust_remote_code=True,
-                local_files_only=self.hf_hub_offline,
-            )
-        else:
-            # Prefer stable CLIP defaults that don't require timm/torchvision
-            from transformers import CLIPModel, CLIPProcessor
-            model_name = self.cfg.model_name or "openai/clip-vit-base-patch32"
-            self.model = CLIPModel.from_pretrained(
-                model_name,
-                trust_remote_code=True,
-                local_files_only=self.hf_hub_offline,
-            ).to(self.device)
-            self.processor = CLIPProcessor.from_pretrained(
-                model_name,
-                trust_remote_code=True,
-                local_files_only=self.hf_hub_offline,
-            )
-        #self.model.eval()
-        #self._validate_dimension()
+        # Provider-specific optimizations (FP16 for speed/memory)
+        provider_options = {}
+        if selected_provider == "TensorrtExecutionProvider":
+            max_batch = self.cfg.model_batch_size
+            provider_options = {
+                "trt_fp16_enable": True,
+                "trt_engine_cache_enable": True,
+                "trt_engine_cache_path": "./trt_cache",  # Cache dir for reusable engines
+                "trt_profile_min_shapes": "pixel_values:1x3x224x224,input_ids:1x2,attention_mask:1x2",
+                "trt_profile_opt_shapes": f"pixel_values:{max_batch}x3x224x224,input_ids:{max_batch}x2,attention_mask:{max_batch}x2",
+                "trt_profile_max_shapes": f"pixel_values:{max_batch}x3x224x224,input_ids:{max_batch}x2,attention_mask:{max_batch}x2",
+            }
+        elif selected_provider == "CUDAExecutionProvider":
+            provider_options = {"enable_cuda_graph": True}
 
-    def _validate_dimension(self) -> None:
-        dim = self.get_embedding_dimension()
-        if dim != self.cfg.embedding_dim:
-            if dim == 1024 and self.cfg.embedding_dim == 512:
-                self._needs_truncation = True
-            else:
-                raise RuntimeError(f"Embedding dim mismatch: model={dim}, expected={self.cfg.embedding_dim}")
+        # Load model (use pre-quantized if available offline; e.g., after running Optimum quantizer)
+        self.model = ORTModelForFeatureExtraction.from_pretrained(
+            self.cfg.model_name,
+            trust_remote_code=True,
+            subfolder="onnx",
+            file_name="model.onnx",  # Replace with "model_quantized.onnx" if quantized offline for INT8
+            provider=selected_provider,
+            provider_options=provider_options,
+            session_options=session_options,
+            local_files_only=self.hf_hub_offline,
+        )
+        self.processor = AutoProcessor.from_pretrained(
+            self.cfg.model_name,
+            trust_remote_code=True,
+            local_files_only=self.hf_hub_offline,
+        )
 
-    def get_embedding_dimension(self) -> int:
-        dummy = Image.new("RGB", (224, 224), color="white")
-        vec = self._encode_batch([dummy])[0]
-        return len(vec)
+    def _load_image(self, path: Path) -> Optional[Image.Image]:
+        """Load an image from a path."""
+        try:
+            return Image.open(path).convert("RGB")
+        except Exception as e:
+            print(f"Error loading image {path}: {e}")
+            return None
 
     def _encode_batch(self, images: List[Image.Image]) -> List[List[float]]:
-        with torch.no_grad():
-            inputs = self.processor(images=images, text=[""], return_tensors="pt")
-            image_features = self.model(**inputs)
-            print("RETURN ----->", image_features)
-            if self._needs_truncation:
-                image_features = image_features[..., : self.cfg.embedding_dim]
-            image_features = image_features / image_features.norm(dim=-1, keepdim=True)
-            return image_features.cpu().float().numpy().tolist()
+        """Encode a batch of images into embeddings."""
+        inputs = self.processor(
+            images=images, text=[""] * len(images), return_tensors="pt"
+        )
+        outputs = self.model(**inputs)
+        image_features = outputs.last_hidden_state
+        if self._needs_truncation:
+            image_features = image_features[:, : self.cfg.embedding_dim]
+        image_features = image_features / image_features.norm(dim=-1, keepdim=True)
+        return image_features.float().numpy().tolist()
 
     def encode_frames(self, frame_paths: List[Path]) -> List[Optional[List[float]]]:
+        """Encode frames into embeddings."""
         if not frame_paths:
             return []
-        images: List[Image.Image] = []
-        valid_idx: List[int] = []
-        for i, p in enumerate(frame_paths):
-            try:
-                images.append(Image.open(p).convert("RGB"))
-                valid_idx.append(i)
-            except Exception:
-                continue
+
+        # Parallel image loading for speed in large-scale ETL
+        futures = [self.executor.submit(self._load_image, p) for p in frame_paths]
+        images = []
+        valid_idx = []
+        for i, future in enumerate(as_completed(futures)):
+            img = future.result()
+            if img is not None:
+                images.append(img)
+                valid_idx.append(i)  # Original index
+
         if not images:
             return [None] * len(frame_paths)
-        batch_size = min(self.cfg.model_batch_size, len(images))
+
+        batch_size = self.cfg.model_batch_size
         all_vecs: List[List[float]] = []
         for i in range(0, len(images), batch_size):
             all_vecs.extend(self._encode_batch(images[i : i + batch_size]))
-        # Scatter into original order (skip failed)
+
+        # Map back to original order
         out: List[Optional[List[float]]] = [None] * len(frame_paths)
         for i, vec in enumerate(all_vecs):
-            if i < len(valid_idx):
-                out[valid_idx[i]] = vec
-        # Preserve alignment with frame_paths by returning None for failed entries
+            out[valid_idx[i]] = vec
         return out
