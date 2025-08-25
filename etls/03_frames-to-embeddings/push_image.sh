@@ -26,7 +26,7 @@ export AWS_EC2_METADATA_DISABLED
 export AWS_MAX_ATTEMPTS
 
 # Build control
-SKIP_BUILD=false
+SKIP_BUILD=true
 BUILD_ARGS=()
 
 usage() {

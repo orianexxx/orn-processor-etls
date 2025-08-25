@@ -23,6 +23,7 @@ class EmbeddingProcessor:
         self.device = self._select_device(cfg.model_device)
         self.model = None
         self.processor = None
+        self.providers = None
         self.hf_hub_offline = hf_hub_offline
         self._needs_truncation = False
         self._load_model()
@@ -46,14 +47,31 @@ class EmbeddingProcessor:
 
     def _load_model(self) -> None:
         name = self.cfg.model_name.lower()
+        self.providers = [
+            "TensorrtExecutionProvider",
+            "CUDAExecutionProvider",
+            #"MPSExecutionProvider",
+            "CPUExecutionProvider",
+        ]
         if "jina-clip" in name:
-            from transformers import AutoModel, AutoProcessor
-            self.model = AutoModel.from_pretrained(
+            from transformers import AutoProcessor
+            from optimum.onnxruntime import ORTModelForFeatureExtraction
+            #self.model = AutoModel.from_pretrained(
+            #    self.cfg.model_name,
+            #    trust_remote_code=True,
+            #    local_files_only=self.hf_hub_offline,
+            #    torch_dtype=torch.float16 if self.device.type == "cuda" else torch.float32,
+            #).to(self.device)
+
+            self.model = ORTModelForFeatureExtraction.from_pretrained(
                 self.cfg.model_name,
                 trust_remote_code=True,
                 local_files_only=self.hf_hub_offline,
-                torch_dtype=torch.float16 if self.device.type == "cuda" else torch.float32,
-            ).to(self.device)
+                subfolder="onnx",
+                file_name="model_fp16.onnx",
+                providers=self.providers,
+            )
+
             self.processor = AutoProcessor.from_pretrained(
                 self.cfg.model_name,
                 trust_remote_code=True,
@@ -73,8 +91,8 @@ class EmbeddingProcessor:
                 trust_remote_code=True,
                 local_files_only=self.hf_hub_offline,
             )
-        self.model.eval()
-        self._validate_dimension()
+        #self.model.eval()
+        #self._validate_dimension()
 
     def _validate_dimension(self) -> None:
         dim = self.get_embedding_dimension()
@@ -91,8 +109,9 @@ class EmbeddingProcessor:
 
     def _encode_batch(self, images: List[Image.Image]) -> List[List[float]]:
         with torch.no_grad():
-            inputs = self.processor(images=images, return_tensors="pt").to(self.device)
-            image_features = self.model.get_image_features(**inputs)
+            inputs = self.processor(images=images, text=[""], return_tensors="pt")
+            image_features = self.model(**inputs)
+            print("RETURN ----->", image_features)
             if self._needs_truncation:
                 image_features = image_features[..., : self.cfg.embedding_dim]
             image_features = image_features / image_features.norm(dim=-1, keepdim=True)
