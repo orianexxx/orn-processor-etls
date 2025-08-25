@@ -79,7 +79,7 @@ class EmbeddingProcessor:
             self.cfg.model_name,
             trust_remote_code=True,
             subfolder="onnx",
-            file_name="model.onnx",  # Replace with "model_quantized.onnx" if quantized offline for INT8
+            file_name="model_fp16.onnx",  # Replace with "model_quantized.onnx" if quantized offline for INT8
             provider=selected_provider,
             provider_options=provider_options,
             session_options=session_options,

@@ -1,7 +1,6 @@
 """Frames → Embeddings ETL service entry point.
 
-Consumes RabbitMQ messages, downloads frames from S3, computes embeddings on
-CPU using the shared embedding processor, and upserts them into Qdrant.
+Consumes RabbitMQ messages, downloads frames from S3, computes embeddings using the optimized ONNX/TensorRT processor, and upserts them into Qdrant.
 """
 
 from __future__ import annotations
@@ -19,22 +18,6 @@ from qdrant_client.http.exceptions import UnexpectedResponse
 from config.config import ServiceConfig
 from clients.rabbitmq_client import create_client as create_mq_client
 
-# Ensure shared utils may be importable if ever needed (keep consistent path)
-_service_dir = Path(__file__).parent
-_etls_root = _service_dir.parent
-_repo_root = _etls_root.parent
-import sys as _sys
-
-_candidate_utils = [
-    _etls_root / "utils" / "py",
-    _repo_root / "etls" / "utils" / "py",
-    _repo_root / "utils" / "py",
-]
-for _p in _candidate_utils:
-    if _p.exists():
-        _sys.path.insert(0, str(_p))
-        break
-
 from src.embedding_job import (
     S3FramesDownloader,
     build_frames_prefix,
@@ -42,7 +25,6 @@ from src.embedding_job import (
     prepare_qdrant_points,
 )
 from src.embedding_processor import EmbeddingProcessor, EmbeddingConfig
-from src.json_storage import JsonStorage
 
 
 # ----------------------------------------------------------------------------
@@ -111,18 +93,18 @@ def upsert_points(
 
 def handle_message(
     cfg: ServiceConfig,
-    storage: JsonStorage,
     processor: "EmbeddingProcessor",
     message: Any,
 ) -> None:
     import time
     from pathlib import Path as _Path
+    from uuid import uuid5, NAMESPACE_DNS
 
     # Accept parsed dict or list (client passes parsed JSON already)
     if isinstance(message, list):
         # Process items sequentially
         for item in message:
-            handle_message(cfg, storage, processor, item)
+            handle_message(cfg, processor, item)
         return
 
     if not isinstance(message, dict):
@@ -131,15 +113,14 @@ def handle_message(
     platform = (message.get("platform") or "").strip()
     code = (message.get("code") or "").strip()
     job_id: Optional[str] = message.get("job_id")
-    frames_prefix = None
 
     if not platform or not code:
         raise ValueError("platform and code are required in message")
 
     logging.info(f"Processing video: platform={platform}, code={code}")
 
-    # Create or update video entry and get deterministic UUID
-    video_id = storage.add_video(platform, code, {"job_id": job_id} if job_id else None)
+    # Derive deterministic video_id (UUID) from platform/code
+    video_id = str(uuid5(NAMESPACE_DNS, f"{platform}/{code}"))
     logging.info(f"Video UUID: {video_id}")
 
     # Build canonical S3 prefix and download from there
@@ -169,7 +150,7 @@ def handle_message(
         local_paths.append(local_path)
 
     # Compute embeddings (using pre-initialized processor)
-    logging.info(f"Computing embeddings on {cfg.model_device}...")
+    logging.info("Computing embeddings...")
     embeddings = compute_embeddings(
         frame_paths=local_paths,
         processor=processor,
@@ -199,11 +180,7 @@ def handle_message(
             pass
         p["payload"]["created_at"] = created_ts
 
-    # Store frame metadata in JSON
-    storage.add_frames(video_id, platform, code, points)
-    logging.info(f"Stored {len(points)} frame entries in JSON storage")
-
-    # Upsert to Qdrant (also ensure watched_videos metadata exists)
+    # Upsert to Qdrant
     try:
         client = QdrantClient(
             url=cfg.qdrant_url,
@@ -212,9 +189,8 @@ def handle_message(
             timeout=cfg.qdrant_timeout_seconds,
         )
         ensure_collection(client, cfg.qdrant_collection, cfg.embedding_dimension)
-        ensure_collection(client, cfg.watched_videos_collection, 512)
 
-        # Aggregate video-level metadata
+        # Aggregate video-level metadata (store directly in payload if needed; no local persist)
         num_frames = len(points)
         duration_seconds: Optional[float] = None
         try:
@@ -236,32 +212,11 @@ def handle_message(
         except Exception:
             pass
 
-        # Persist aggregate stats in local JSON too
-        storage.update_video_stats(
-            video_id,
-            number_of_frames=num_frames,
-            duration_seconds=duration_seconds,
-            size_bytes=total_size_bytes,
-        )
-
-        video_payload: Dict[str, Any] = {
-            "id": video_id,
-            "platform": platform,
-            "video_code": code,
-            "created_at": created_ts,
-            "number_of_frames": num_frames,
-            "duration_seconds": duration_seconds,
-            "size_bytes": total_size_bytes,
-        }
-        if job_id:
-            video_payload["job_id"] = job_id
-
-        zero_vec = [0.0] * 512
-        client.upsert(
-            collection_name=cfg.watched_videos_collection,
-            points=[PointStruct(id=video_id, vector=zero_vec, payload=video_payload)],
-            wait=getattr(cfg, "qdrant_wait_upsert", True),
-        )
+        # Add aggregate stats to video payload (optional; remove if not needed in Qdrant)
+        for p in points:
+            p["payload"]["video_num_frames"] = num_frames
+            p["payload"]["video_duration_seconds"] = duration_seconds
+            p["payload"]["video_size_bytes"] = total_size_bytes
 
         # Upsert frame embeddings
         upsert_points(
@@ -278,7 +233,7 @@ def handle_message(
         )
     except Exception as e:
         logging.error(
-            f"Failed to upsert to Qdrant: {e}. Frame data still saved locally."
+            f"Failed to upsert to Qdrant: {e}."
         )
 
     # Cleanup downloaded frames
@@ -303,33 +258,17 @@ def run_service() -> None:
         "set" if cfg.qdrant_api_key else "not set",
     )
 
-    # Initialize JSON storage
-    storage = JsonStorage(Path("./qdrant"))
-    logging.info(f"Initialized JSON storage at ./qdrant")
-
-    # Log device info
-    import torch
-
-    if cfg.model_device == "auto":
-        if torch.cuda.is_available():
-            logging.info(f"GPU available: {torch.cuda.get_device_name(0)}")
-        else:
-            logging.info("Running on CPU (no GPU available)")
-    else:
-        logging.info(f"Device configured: {cfg.model_device}")
-
-    # Initialize embedding processor once (avoids re-downloading model for each message)
+    # Initialize embedding processor once
     logging.info(f"Initializing embedding processor with model: {cfg.model_name}")
     embedding_config = EmbeddingConfig(
         model_name=cfg.model_name,
-        model_device=cfg.model_device,
         model_batch_size=cfg.model_batch_size,
         embedding_dim=cfg.embedding_dimension,
     )
     processor = EmbeddingProcessor(embedding_config, cfg.hf_hub_offline)
     logging.info("Embedding processor initialized successfully")
 
-    # Use shared RabbitMQ client (no queue declares; infra must provision queues)
+    # Use shared RabbitMQ client
     mq_client = create_mq_client(
         host=cfg.mq_host,
         virtual_host=getattr(cfg, "mq_vhost", "/"),
@@ -355,10 +294,9 @@ def run_service() -> None:
 
     def _on_message(data: Any) -> None:
         nonlocal processed
-        handle_message(cfg, storage, processor, data)
+        handle_message(cfg, processor, data)
         processed += 1
         if processed >= cfg.job_message_limit:
-            # Signal to stop via KeyboardInterrupt; client will re-raise for us
             raise KeyboardInterrupt("Message limit reached")
 
     logging.info(
@@ -390,5 +328,4 @@ def run_service() -> None:
 
 
 if __name__ == "__main__":
-    # Use python3
     run_service()
