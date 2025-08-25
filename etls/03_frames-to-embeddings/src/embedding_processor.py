@@ -74,6 +74,9 @@ class EmbeddingProcessor:
         elif selected_provider == "CUDAExecutionProvider":
             provider_options = {"enable_cuda_graph": True}
 
+        print(
+            f"Loading model from {self.cfg.model_name} with provider {selected_provider}"
+        )
         # Load model (use pre-quantized if available offline; e.g., after running Optimum quantizer)
         self.model = ORTModelForFeatureExtraction.from_pretrained(
             self.cfg.model_name,
@@ -108,7 +111,9 @@ class EmbeddingProcessor:
         image_features = outputs.last_hidden_state
         if self._needs_truncation:
             image_features = image_features[:, : self.cfg.embedding_dim]
+        print(f"Image features shape: {image_features.shape}")
         image_features = image_features / image_features.norm(dim=-1, keepdim=True)
+        print(f"Normalized image features shape: {image_features.shape}")
         return image_features.float().numpy().tolist()
 
     def encode_frames(self, frame_paths: List[Path]) -> List[Optional[List[float]]]:
@@ -126,6 +131,8 @@ class EmbeddingProcessor:
                 images.append(img)
                 valid_idx.append(i)  # Original index
 
+        print(f"Loaded {len(images)} images")
+
         if not images:
             return [None] * len(frame_paths)
 
@@ -134,8 +141,11 @@ class EmbeddingProcessor:
         for i in range(0, len(images), batch_size):
             all_vecs.extend(self._encode_batch(images[i : i + batch_size]))
 
+        print(f"Encoded {len(all_vecs)} embeddings")
+
         # Map back to original order
         out: List[Optional[List[float]]] = [None] * len(frame_paths)
         for i, vec in enumerate(all_vecs):
             out[valid_idx[i]] = vec
+        print(f"Mapped back to original order: {out}")
         return out
