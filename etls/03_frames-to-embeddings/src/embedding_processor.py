@@ -10,8 +10,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import torch
 import onnxruntime as ort
 from optimum.onnxruntime import ORTModelForFeatureExtraction
-from transformers import AutoProcessor
+from transformers import AutoProcessor, AutoImageProcessor
 from PIL import Image
+import numpy as np
 import logging
 
 
@@ -79,21 +80,30 @@ class EmbeddingProcessor:
             f"Loading model from {self.cfg.model_name} with provider {selected_provider}"
         )
         # Load model (use pre-quantized if available offline; e.g., after running Optimum quantizer)
-        self.model = ORTModelForFeatureExtraction.from_pretrained(
-            self.cfg.model_name,
-            trust_remote_code=True,
-            subfolder="onnx",
-            file_name="model_fp16.onnx",  # Replace with "model_quantized.onnx" if quantized offline for INT8
-            provider=selected_provider,
-            provider_options=provider_options,
-            session_options=session_options,
-            local_files_only=self.hf_hub_offline,
+        self.session = ort.InferenceSession(
+            '/models/orn_vision_model_fp16.onnx',
+            providers=['CUDAExecutionProvider']
         )
-        self.processor = AutoProcessor.from_pretrained(
-            self.cfg.model_name,
+        self.image_processor = AutoImageProcessor.from_pretrained(
+            "jinaai/jina-clip-v2",
             trust_remote_code=True,
-            local_files_only=self.hf_hub_offline,
+            local_files_only=self.hf_hub_offline
         )
+        #self.model = ORTModelForFeatureExtraction.from_pretrained(
+        #    self.cfg.model_name,
+        #    trust_remote_code=True,
+        #    subfolder="onnx",
+        #    file_name="model_fp16.onnx",  # Replace with "model_quantized.onnx" if quantized offline for INT8
+        #    provider=selected_provider,
+        #    provider_options=provider_options,
+        #    session_options=session_options,
+        #    local_files_only=self.hf_hub_offline,
+        #)
+        #self.processor = AutoProcessor.from_pretrained(
+        #    self.cfg.model_name,
+        #    trust_remote_code=True,
+        #    local_files_only=self.hf_hub_offline,
+        #)
 
     def _load_image(self, path: Path) -> Optional[Image.Image]:
         """Load an image from a path."""
@@ -105,17 +115,23 @@ class EmbeddingProcessor:
 
     def _encode_batch(self, images: List[Image.Image]) -> List[List[float]]:
         """Encode a batch of images into embeddings."""
-        inputs = self.processor(
-            images=images, text=[""] * len(images), return_tensors="pt"
-        )
-        outputs = self.model(**inputs)
-        image_features = outputs.last_hidden_state
-        if self._needs_truncation:
-            image_features = image_features[:, : self.cfg.embedding_dim]
+        inputs = self.image_processor(images, return_tensors="np")['pixel_values']
+        inputs = inputs.half()
+        #inputs = self.processor(
+        #    images=images, text=[""] * len(images), return_tensors="pt"
+        #)
+        outputs = self.session.run(None, {'pixel_values': np.array(inputs)})
+        #outputs = self.model(**inputs)
+        image_features = outputs[0]
+        #image_features = outputs.last_hidden_state
+        #if self._needs_truncation:
+        #    image_features = image_features[:, : self.cfg.embedding_dim]
         logging.info(f"Image features shape: {image_features.shape}")
-        image_features = image_features / image_features.norm(dim=-1, keepdim=True)
+        image_features = image_features / np.linalg.norm(image_features, axis=-1, keepdims=True)
+        #image_features = image_features / image_features.norm(dim=-1, keepdim=True)
         logging.info(f"Normalized image features shape: {image_features.shape}")
-        return image_features.float().numpy().tolist()
+        return image_features.tolist()
+        #return image_features.float().numpy().tolist()
 
     def encode_frames(self, frame_paths: List[Path]) -> List[Optional[List[float]]]:
         """Encode frames into embeddings."""

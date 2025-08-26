@@ -1,5 +1,5 @@
 # Use the official Python image as a parent image
-FROM nvcr.io/nvidia/tensorrt:25.08-py3
+FROM nvcr.io/nvidia/tensorrt:25.06-py3
 
 # Set environment variables
 ENV PYTHONDONTWRITEBYTECODE=1
