@@ -82,7 +82,8 @@ class EmbeddingProcessor:
         # Load model (use pre-quantized if available offline; e.g., after running Optimum quantizer)
         self.session = ort.InferenceSession(
             '/models/orn_vision_model_fp16.onnx',
-            providers=['CUDAExecutionProvider']
+            providers=['CUDAExecutionProvider'],
+            sess_options=session_options
         )
         self.image_processor = AutoImageProcessor.from_pretrained(
             "jinaai/jina-clip-v2",
