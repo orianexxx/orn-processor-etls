@@ -7,12 +7,11 @@ from pathlib import Path
 from typing import List, Optional
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-import torch
 import onnxruntime as ort
-from optimum.onnxruntime import ORTModelForFeatureExtraction
 from transformers import AutoProcessor, AutoImageProcessor
 from PIL import Image
 import numpy as np
+import os
 import logging
 
 
@@ -20,11 +19,12 @@ import logging
 class EmbeddingConfig:
     """Configuration for the EmbeddingProcessor."""
 
-    model_name: str = "jinaai/jina-clip-v2"
-    model_batch_size: int = (
-        128  # Tune based on GPU memory (e.g., 128 for A100 with FP16)
-    )
-    embedding_dim: int = 512  # Truncate to this dim (Matryoshka-compatible)
+    vision_model_name: str
+    orn_onnx_vision_model_name: str
+    orn_onnx_models_path: str
+    orn_trt_models_path: str
+    batch_size: int = 32
+    embedding_dim: int = 512
 
 
 class EmbeddingProcessor:
@@ -49,62 +49,36 @@ class EmbeddingProcessor:
             ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         )
 
-        # Select provider: TensorRT for peak perf, fallback to CUDA
-        available_providers = ort.get_available_providers()
-        selected_provider = (
-            "TensorrtExecutionProvider"
-            if "TensorrtExecutionProvider" in available_providers
-            else (
-                "CUDAExecutionProvider"
-                if "CUDAExecutionProvider" in available_providers
-                else "CPUExecutionProvider"
-            )
-        )
-
-        # Provider-specific optimizations (FP16 for speed/memory)
-        provider_options = {}
-        if selected_provider == "TensorrtExecutionProvider":
-            max_batch = self.cfg.model_batch_size
-            provider_options = {
+        color_channels = 3
+        image_size = 512
+        providers = [
+            ("TensorrtExecutionProvider", {
                 "trt_fp16_enable": True,
                 "trt_engine_cache_enable": True,
-                "trt_engine_cache_path": "./trt_cache",  # Cache dir for reusable engines
-                "trt_profile_min_shapes": "pixel_values:1x3x224x224,input_ids:1x2,attention_mask:1x2",
-                "trt_profile_opt_shapes": f"pixel_values:{max_batch}x3x224x224,input_ids:{max_batch}x2,attention_mask:{max_batch}x2",
-                "trt_profile_max_shapes": f"pixel_values:{max_batch}x3x224x224,input_ids:{max_batch}x2,attention_mask:{max_batch}x2",
-            }
-        elif selected_provider == "CUDAExecutionProvider":
-            provider_options = {"enable_cuda_graph": True}
+                "trt_engine_cache_path": self.cfg.orn_trt_models_path,
+                "trt_profile_min_shapes": f"pixel_values:1x{color_channels}x{image_size}x{image_size}",
+                "trt_profile_opt_shapes": f"pixel_values:{self.cfg.batch_size}x{color_channels}x{image_size}x{image_size}",
+                "trt_profile_max_shapes": f"pixel_values:{self.cfg.batch_size}x{color_channels}x{image_size}x{image_size}"
+            }),
+            "CUDAExecutionProvider",
+            "CPUExecutionProvider"
+        ]
 
-        logging.info(
-            f"Loading model from {self.cfg.model_name} with provider {selected_provider}"
-        )
-        # Load model (use pre-quantized if available offline; e.g., after running Optimum quantizer)
+        available_providers = ort.get_available_providers()
+        selected_providers = [p for p in providers if p in available_providers]
+
+        logging.info(f"Loading model from {self.cfg.orn_onnx_vision_model_name} with providers precedence {selected_providers}")
+
         self.session = ort.InferenceSession(
-            '/models/orn_vision_model_fp16.onnx',
-            providers=['CUDAExecutionProvider'],
+            os.path.join(self.cfg.orn_onnx_models_path, self.cfg.orn_onnx_vision_model_name),
+            providers=selected_providers,
             sess_options=session_options
         )
         self.image_processor = AutoImageProcessor.from_pretrained(
-            "jinaai/jina-clip-v2",
+            self.cfg.vision_model_name,
             trust_remote_code=True,
             local_files_only=self.hf_hub_offline
         )
-        #self.model = ORTModelForFeatureExtraction.from_pretrained(
-        #    self.cfg.model_name,
-        #    trust_remote_code=True,
-        #    subfolder="onnx",
-        #    file_name="model_fp16.onnx",  # Replace with "model_quantized.onnx" if quantized offline for INT8
-        #    provider=selected_provider,
-        #    provider_options=provider_options,
-        #    session_options=session_options,
-        #    local_files_only=self.hf_hub_offline,
-        #)
-        #self.processor = AutoProcessor.from_pretrained(
-        #    self.cfg.model_name,
-        #    trust_remote_code=True,
-        #    local_files_only=self.hf_hub_offline,
-        #)
 
     def _load_image(self, path: Path) -> Optional[Image.Image]:
         """Load an image from a path."""
@@ -116,23 +90,16 @@ class EmbeddingProcessor:
 
     def _encode_batch(self, images: List[Image.Image]) -> List[List[float]]:
         """Encode a batch of images into embeddings."""
-        inputs = self.image_processor(images, return_tensors="np")['pixel_values']
+        inputs = self.image_processor(images, return_tensors="np")["pixel_values"]
         inputs = inputs.half()
-        #inputs = self.processor(
-        #    images=images, text=[""] * len(images), return_tensors="pt"
-        #)
-        outputs = self.session.run(None, {'pixel_values': np.array(inputs)})
-        #outputs = self.model(**inputs)
-        image_features = outputs[0]
-        #image_features = outputs.last_hidden_state
-        #if self._needs_truncation:
-        #    image_features = image_features[:, : self.cfg.embedding_dim]
+        outputs = self.session.run(None, {"pixel_values": np.array(inputs)})
+        image_features = outputs[1]
+        if self._needs_truncation:
+            image_features = image_features[:, : self.cfg.embedding_dim]
         logging.info(f"Image features shape: {image_features.shape}")
         image_features = image_features / np.linalg.norm(image_features, axis=-1, keepdims=True)
-        #image_features = image_features / image_features.norm(dim=-1, keepdim=True)
         logging.info(f"Normalized image features shape: {image_features.shape}")
         return image_features.tolist()
-        #return image_features.float().numpy().tolist()
 
     def encode_frames(self, frame_paths: List[Path]) -> List[Optional[List[float]]]:
         """Encode frames into embeddings."""

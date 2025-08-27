@@ -261,9 +261,10 @@ def run_service() -> None:
     # Initialize embedding processor once
     logging.info(f"Initializing embedding processor with model: {cfg.model_name}")
     embedding_config = EmbeddingConfig(
-        model_name=cfg.model_name,
-        model_batch_size=cfg.model_batch_size,
-        embedding_dim=cfg.embedding_dimension,
+        vision_model_name=cfg.vision_model_name,
+        orn_onnx_vision_model_name=cfg.orn_onnx_vision_model_name,
+        orn_onnx_models_path=cfg.orn_onnx_models_path,
+        orn_trt_models_path=cfg.orn_trt_models_path
     )
     processor = EmbeddingProcessor(embedding_config, cfg.hf_hub_offline)
     logging.info("Embedding processor initialized successfully")

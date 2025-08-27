@@ -53,9 +53,10 @@ class ServiceConfig:
     qdrant_wait_upsert: bool = True
 
     # Model
-    model_name: str = "jinaai/jina-clip-v2"
-    model_device: str = "auto"  # cpu, cuda, mps, or auto
-    model_batch_size: int = 32
+    vision_model_name: str = "jinaai/jina-clip-v2"
+    orn_onnx_vision_model_name: str = "orn_jina_clip_vision_only_model_fp16.onnx"
+    orn_onnx_models_path: str = "/models/oriane/onnx"
+    orn_trt_models_path: str = "/models/oriane/trt"
 
     # Huggingface
     hf_home: str = "/models"
@@ -187,9 +188,10 @@ class ServiceConfig:
             qdrant_request_retries=int(os.getenv("QDRANT_REQUEST_RETRIES", os.getenv("MAX_RETRIES", "3"))),
             qdrant_retry_backoff_seconds=float(os.getenv("QDRANT_RETRY_BACKOFF_SECONDS", os.getenv("RETRY_BACKOFF_BASE", "0.5"))),
             qdrant_wait_upsert=(os.getenv("QDRANT_WAIT_UPSERT", "").strip().lower() in {"1","true","yes","on"} if os.getenv("QDRANT_WAIT_UPSERT") is not None else (not is_remote_https)),
-            model_name=os.getenv("MODEL_NAME", "jinaai/jina-clip-v2"),
-            model_device=os.getenv("MODEL_DEVICE", "auto"),
-            model_batch_size=int(os.getenv("MODEL_BATCH_SIZE", "32")),
+            vision_model_name=os.getenv("VISION_MODEL_NAME", "jinaai/jina-clip-v2"),
+            orn_onnx_vision_model_name=os.getenv("ORN_ONNX_VISION_MODEL_NAME", "orn_jina_clip_vision_only_model_fp16.onnx"),
+            orn_onnx_models_path=os.getenv("ORN_ONNX_MODELS_PATH", "/models/oriane/onnx"),
+            orn_trt_models_path=os.getenv("ORN_TRT_MODELS_PATH", "/models/oriane/trt"),
             hf_home=os.getenv("HF_HOME", "/models"),
             hf_hub_offline=os.getenv("HF_HUB_OFFLINE", "0").strip() == "1",
             health_check_port=int(os.getenv("HEALTH_CHECK_PORT", "8080")),
