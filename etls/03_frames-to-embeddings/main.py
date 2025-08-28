@@ -259,7 +259,7 @@ def run_service() -> None:
     )
 
     # Initialize embedding processor once
-    logging.info(f"Initializing embedding processor with model: {cfg.model_name}")
+    logging.info(f"Initializing embedding processor with model: {cfg.vision_model_name}")
     embedding_config = EmbeddingConfig(
         vision_model_name=cfg.vision_model_name,
         orn_onnx_vision_model_name=cfg.orn_onnx_vision_model_name,
