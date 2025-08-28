@@ -121,7 +121,7 @@ class EmbeddingProcessor:
         if not images:
             return [None] * len(frame_paths)
 
-        batch_size = self.cfg.model_batch_size
+        batch_size = self.cfg.batch_size
         all_vecs: List[List[float]] = []
         for i in range(0, len(images), batch_size):
             all_vecs.extend(self._encode_batch(images[i : i + batch_size]))
