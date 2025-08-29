@@ -212,6 +212,27 @@ def handle_message(
         except Exception:
             pass
 
+        # Build video payload
+        video_payload: Dict[str, Any] = {
+            "id": video_id,
+            "platform": platform,
+            "video_code": code,
+            "created_at": created_ts,
+            "number_of_frames": num_frames,
+            "duration_seconds": duration_seconds,
+            "size_bytes": total_size_bytes,
+        }
+        if job_id:
+            video_payload["job_id"] = job_id
+
+        # Upsert video embedding
+        zero_vec = [0.0] * 512
+        client.upsert(
+            collection_name=cfg.watched_videos_collection,
+            points=[PointStruct(id=video_id, vector=zero_vec, payload=video_payload)],
+            wait=getattr(cfg, "qdrant_wait_upsert", True),
+        )
+
         # Add aggregate stats to video payload (optional; remove if not needed in Qdrant)
         for p in points:
             p["payload"]["video_num_frames"] = num_frames
